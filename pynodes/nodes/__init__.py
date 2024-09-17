@@ -13,6 +13,7 @@ from pynodes.nodes.PythonEvalStatementNode import PythonEvalStatementNode
 from pynodes.nodes.PythonRequestURLNode import PythonRequestURLNode
 from pynodes.nodes.PythonTestNode import PythonTestNode
 
-from pynodes.nodes.AutoNodeTypeAdder import add_basic_nodes
+from pynodes.nodes.PythonFunctionNode import PythonFunctionNode
 
-add_basic_nodes()
+# from pynodes.nodes.AutoNodeTypeAdder import add_basic_nodes
+# add_basic_nodes()

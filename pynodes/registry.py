@@ -37,6 +37,23 @@ def registerOperator(clazz):
     if clazz not in operator_classes:
         operator_classes.append(clazz)
 
+def register_categories(category_dict):
+    i = 0
+    for category, clazzes in sorted(node_registry_dict.items()):
+        for sub_category in category.split('.'):
+            cat = pynodes.PythonCompositorNodeCategory(
+                f'PythonNode_{i:09d}',  # category.replace('.', '_'),
+                sub_category,
+                items=
+                [
+                    NodeItem(clazz.bl_idname)
+                    for clazz in clazzes if not clazz.bl_idname.split('.')[-1].startswith('_')
+                ]
+            )
+
+        node_categories.append(cat)
+        i += 1
+
 def unregisterAll():
     try:
         nodeitems_utils.unregister_node_categories('pythonGlobalFuncs')

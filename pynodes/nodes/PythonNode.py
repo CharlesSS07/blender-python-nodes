@@ -47,10 +47,6 @@ class PythonNode(ColorfulNode, PythonCompositorTreeNode):
 
     # class Properties:
     is_dirty = True
-    # bpy.props.BoolProperty(
-    #     name='dirty',
-    #     default=True
-    # )
 
     class PythonNodeRunError(Exception):
         '''
@@ -149,6 +145,7 @@ class PythonNode(ColorfulNode, PythonCompositorTreeNode):
         '''
         Called when the node tree changes.
         '''
+        print(self.select)
         if not self.get_dirty():
         	self.mark_dirty()
             # mark node, and downstream nodes as dirty/not current
