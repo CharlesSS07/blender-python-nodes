@@ -108,4 +108,6 @@ Code layout:
 - `pynodes/canvas/` node types, layout, the draw handler that paints code and outputs inside nodes, the in-node editor, operators and UI.
 - `pynodes/render/` output handling (MIME bundles), HTML rendering, video decoding.
 
-Copyright 2021 Charles Strauss. All rights reserved.
+## License
+
+Copyright (C) 2021-2026 Charles Strauss. Released under the GNU General Public License v3.0 or later, the same license family as Blender. See [LICENSE](LICENSE).
