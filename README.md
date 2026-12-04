@@ -90,7 +90,7 @@ The sidebar (N) has the kernel list, the active cell's settings and canvas tools
 ## Development
 
 ```
-uv venv ENV && uv pip install --python ENV/bin/python ipykernel numpy pandas matplotlib pillow requests scipy scikit-image
+UV_PROJECT_ENVIRONMENT=ENV uv sync          # test env from pyproject.toml / uv.lock
 export BLENDER_USER_RESOURCES=/tmp/pynodes-profile   # isolated Blender profile for tests
 tools/build.sh install
 
