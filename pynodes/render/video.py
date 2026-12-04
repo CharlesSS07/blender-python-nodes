@@ -174,7 +174,10 @@ class Player:
 
     def _poster_run(self):
         try:
-            proc = self._spawn(min(self.position, max(0.0, (_info[self.path].get("duration") or 0) - 0.1)), frames=1)
+            dur = _info[self.path].get("duration") or 0
+            # poster: a frame a little way in (first frames are often black or a title card)
+            t = self.position if self.position > 0 else min(dur * 0.3, 3.0)
+            proc = self._spawn(min(t, max(0.0, dur - 0.1)), frames=1)
             if proc:
                 w, h = self.size
                 data = proc.stdout.read(w * h * 4)

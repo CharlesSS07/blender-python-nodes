@@ -5,8 +5,8 @@ import os
 import uuid
 
 import bpy
-from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,
-                       StringProperty)
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty,
+                       IntProperty, PointerProperty, StringProperty)
 
 from . import layout
 
@@ -42,6 +42,52 @@ KERNEL_KINDS = [
 ]
 
 
+# Every kernel has a color. Cell headers, output sockets and wires use it, so the canvas shows at a
+# glance where code runs and where data crosses from one kernel to another.
+KIND_COLORS = {
+    "PYTHON": (0.32, 0.62, 0.98),
+    "BLENDER": (0.98, 0.58, 0.22),
+    "SSH": (0.72, 0.48, 0.98),
+    "KERNELSPEC": (0.27, 0.80, 0.70),
+    "CONNECTION": (0.95, 0.45, 0.65),
+}
+EXTRA_COLORS = [(0.72, 0.48, 0.98), (0.27, 0.80, 0.70), (0.95, 0.45, 0.65), (0.90, 0.80, 0.30),
+                (0.50, 0.82, 0.42), (0.40, 0.85, 0.95)]
+IMAGE_COLOR = (0.36, 0.78, 0.74)
+VIDEO_COLOR = (0.55, 0.62, 0.98)
+NOTE_COLOR = (0.93, 0.80, 0.45)
+
+
+def kernel_color(tree, name):
+    """RGB of a kernel: its chosen color, else one picked from its kind (and position for repeats)."""
+    if tree is None or not name:
+        return KIND_COLORS["PYTHON"]
+    k = tree.kernels.get(name)
+    if k is None:
+        return (0.55, 0.57, 0.62)
+    c = tuple(k.color)
+    if sum(c) > 0.001:
+        return c
+    same = [x for x in tree.kernels if x.kind == k.kind]
+    idx = next((i for i, x in enumerate(same) if x.name == name), 0)
+    if idx == 0 and k.kind in KIND_COLORS:
+        return KIND_COLORS[k.kind]
+    return EXTRA_COLORS[(list(tree.kernels).index(k)) % len(EXTRA_COLORS)]
+
+
+def node_color(node):
+    """Identity color of a canvas node (kernel color for code cells)."""
+    if node.bl_idname == "PNCellNode":
+        if node.cell_type == "MARKDOWN":
+            return NOTE_COLOR
+        return kernel_color(node.id_data, node.resolved_kernel())
+    if node.bl_idname == "PNImageNode":
+        return IMAGE_COLOR
+    if node.bl_idname == "PNVideoNode":
+        return VIDEO_COLOR
+    return (0.6, 0.6, 0.6)
+
+
 def _kernelspec_search(self, context, edit_text):
     from ..kernels import jupyter
 
@@ -63,6 +109,9 @@ class PNKernelDef(bpy.types.PropertyGroup):
     connection_file: StringProperty(name="Connection File", subtype="FILE_PATH")
     cwd: StringProperty(name="Working Directory", subtype="DIR_PATH",
                         description="Working directory for the kernel. Empty: the .blend file's folder")
+    color: FloatVectorProperty(name="Color", subtype="COLOR", size=3, min=0.0, max=1.0, default=(0.0, 0.0, 0.0),
+                               update=lambda s, c: tag_redraw(),
+                               description="Color of this kernel's cells and wires. Black: automatic")
 
 
 # ---------------------------------------------------------------------------- tree & sockets
@@ -139,7 +188,9 @@ class PNSocket(bpy.types.NodeSocket):
             row.label(text=text, icon="DOT" if self.is_linked else "NONE")
 
     def draw_color(self, context, node):
-        return (0.38, 0.69, 0.94, 1.0)
+        # outputs carry the producing node's color, inputs the receiving cell's kernel color, so a wire
+        # between two kernels is drawn as a gradient from one color to the other
+        return (*node_color(node), 1.0)
 
     @classmethod
     def draw_color_simple(cls):
@@ -201,6 +252,14 @@ def _out_name_update(self, context):
         self.outputs[0].name = name
 
 
+def _cell_type_update(self, context):
+    note = self.cell_type == "MARKDOWN"
+    for s in list(self.inputs) + list(self.outputs):
+        if not s.is_linked or not note:
+            s.hide = note
+    tag_redraw()
+
+
 CELL_STATES = [(k, k.title(), "") for k in ("IDLE", "QUEUED", "RUNNING", "DONE", "ERROR")]
 
 
@@ -216,7 +275,8 @@ class PNCellNode(PNCanvasNode, bpy.types.Node):
     uid: StringProperty()
     code: StringProperty(name="Code", update=lambda s, c: tag_redraw())
     cell_type: EnumProperty(name="Type", items=[("CODE", "Code", "", "CONSOLE", 0),
-                                                ("MARKDOWN", "Markdown", "", "TEXT", 1)], default="CODE")
+                                                ("MARKDOWN", "Markdown", "", "TEXT", 1)], default="CODE",
+                            update=_cell_type_update)
     kernel: StringProperty(name="Kernel", search=_kernel_search,
                            description="Kernel this cell runs on. Empty: the canvas default")
     results: CollectionProperty(type=PNOutput)
@@ -267,24 +327,24 @@ class PNCellNode(PNCanvasNode, bpy.types.Node):
     def draw_buttons(self, context, lay):
         from ..kernels import runtime
 
+        if self.cell_type == "MARKDOWN":
+            # notes have no chrome: the header shows the title, double-click edits
+            layout.reserve(lay, layout.cell_content_height(self))
+            return
         row = lay.row(align=True)
-        if self.cell_type == "CODE":
-            if self.state in ("RUNNING", "QUEUED"):
-                op = row.operator("pynodes.interrupt", text="", icon="SNAP_FACE")
-                op.kernel = self.resolved_kernel()
-            else:
-                row.operator("pynodes.run_cell", text="", icon="PLAY").uid = self.uid
+        if self.state in ("RUNNING", "QUEUED"):
+            op = row.operator("pynodes.interrupt", text="", icon="SNAP_FACE")
+            op.kernel = self.resolved_kernel()
         else:
-            row.operator("pynodes.edit_cell", text="", icon="GREASEPENCIL").uid = self.uid
+            row.operator("pynodes.run_cell", text="", icon="PLAY").uid = self.uid
         row.separator()
         sub = row.row(align=True)
         sub.alignment = "LEFT"
         sub.label(text=runtime.cell_status_text(self), icon=runtime.cell_status_icon(self))
         row.separator()
-        if self.cell_type == "CODE":
-            k = row.row(align=True)
-            k.scale_x = 0.9
-            k.prop(self, "kernel", text="", icon="NODE_COMPOSITING", placeholder=self.resolved_kernel())
+        k = row.row(align=True)
+        k.scale_x = 0.9
+        k.prop(self, "kernel", text="", icon="NODE_COMPOSITING", placeholder=self.resolved_kernel())
         row.prop(self, "show_code", text="", icon="HIDE_OFF" if self.show_code else "HIDE_ON", emboss=False)
         row.operator("pynodes.clear_outputs", text="", icon="X", emboss=False).uid = self.uid
         layout.reserve(lay, layout.cell_content_height(self))

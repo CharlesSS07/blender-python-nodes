@@ -48,14 +48,109 @@ class PN_OT_new_canvas(bpy.types.Operator):
     name: StringProperty(default="Canvas")
 
     def execute(self, context):
+        from . import examples
+
         tree = bpy.data.node_groups.new(self.name, TREE_ID)
         tree.ensure_kernels()
         tree.use_fake_user = True
-        sp = context.space_data
-        if sp is not None and sp.type == "NODE_EDITOR":
-            sp.tree_type = TREE_ID
-            sp.node_tree = tree
+        examples.add_welcome(tree)
+        _show_tree(context, tree)
         return {"FINISHED"}
+
+
+def _show_tree(context, tree, area=None):
+    """Show tree in the given (or current) node editor and frame it once it has been laid out."""
+    area = area or context.area
+    if area is None or area.type != "NODE_EDITOR":
+        return
+    sp = area.spaces.active
+    sp.tree_type = TREE_ID
+    sp.node_tree = tree
+    win = context.window
+
+    def frame():
+        try:
+            region = next(r for r in area.regions if r.type == "WINDOW")
+            with bpy.context.temp_override(window=win, area=area, region=region):
+                bpy.ops.node.view_all()
+        except Exception:
+            pass
+        return None
+
+    bpy.app.timers.register(frame, first_interval=0.4)
+
+
+class PN_OT_example_canvas(bpy.types.Operator):
+    """Create a filled-in example canvas (python and Blender kernels, a render, data, a reference board) and run it"""
+    bl_idname = "pynodes.example_canvas"
+    bl_label = "Example Canvas"
+    bl_options = {"REGISTER", "UNDO"}
+
+    run: BoolProperty(name="Run All", default=True)
+
+    def execute(self, context):
+        from . import examples
+        from ..kernels import runtime
+
+        tree = bpy.data.node_groups.new("Example", TREE_ID)
+        examples.build_example(tree)
+        tree.use_fake_user = True
+        _show_tree(context, tree)
+        if self.run:
+            cells = [n for n in tree.nodes if n.bl_idname == "PNCellNode" and n.cell_type == "CODE"]
+            try:
+                runtime.run_cells(tree, [n.uid for n in runtime.reading_order(tree, cells)])
+            except runtime.KernelFailed as e:
+                return _report_kernel_error(self, e)
+        return {"FINISHED"}
+
+
+WORKSPACE_NAME = "Research"
+
+
+class PN_OT_add_workspace(bpy.types.Operator):
+    """Add a Research workspace: a full-window research canvas with its sidebar"""
+    bl_idname = "pynodes.add_workspace"
+    bl_label = "Research Canvas"
+    bl_options = {"REGISTER"}
+
+    def execute(self, context):
+        ws = bpy.data.workspaces.get(WORKSPACE_NAME)
+        if ws is not None:
+            context.window.workspace = ws
+        else:
+            path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data",
+                                "workspace.blend")
+            if not os.path.exists(path):
+                self.report({"ERROR"}, f"workspace template missing: {path}")
+                return {"CANCELLED"}
+            bpy.ops.workspace.append_activate(idname=WORKSPACE_NAME, filepath=path)
+        win = context.window
+        bpy.app.timers.register(lambda: _setup_workspace(win), first_interval=0.1)
+        return {"FINISHED"}
+
+
+def _setup_workspace(win):
+    """Give the workspace's canvas editor a canvas (an existing one, else a new one with the welcome note)."""
+    from . import examples
+
+    try:
+        screen = win.screen
+    except ReferenceError:
+        return None
+    area = next((a for a in screen.areas if a.type == "NODE_EDITOR"), None)
+    if area is None:
+        return None
+    sp = area.spaces.active
+    if sp.tree_type != TREE_ID or sp.node_tree is None:
+        tree = next((t for t in bpy.data.node_groups if t.bl_idname == TREE_ID), None)
+        if tree is None:
+            tree = bpy.data.node_groups.new("Canvas", TREE_ID)
+            tree.ensure_kernels()
+            examples.add_welcome(tree)
+        with bpy.context.temp_override(window=win, area=area):
+            _show_tree(bpy.context, tree, area)
+    return None
 
 
 # ---------------------------------------------------------------------------- run
@@ -790,7 +885,7 @@ class PN_OT_remove_input(CanvasOp, bpy.types.Operator):
         return {"FINISHED"}
 
 
-classes = (PN_OT_new_canvas, PN_OT_run_cell, PN_OT_run_selected, PN_OT_run_all, PN_OT_interrupt,
+classes = (PN_OT_new_canvas, PN_OT_example_canvas, PN_OT_add_workspace, PN_OT_run_cell, PN_OT_run_selected, PN_OT_run_all, PN_OT_interrupt,
            PN_OT_restart_kernel, PN_OT_clear_outputs, PN_OT_add_cell, PN_OT_add_cell_below, PN_OT_canvas_click,
            PN_OT_edit_active, PN_OT_add_image, PN_OT_import_files, PN_FH_canvas, PN_OT_export_notebook,
            PN_OT_kernel_add, PN_OT_kernel_remove, PN_OT_create_env, PN_OT_format_cell, PN_OT_remove_input)

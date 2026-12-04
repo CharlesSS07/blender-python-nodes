@@ -16,6 +16,7 @@ def draw_header(self, context):
     layout = self.layout
     if sp.edit_tree is None:
         layout.operator("pynodes.new_canvas", icon="ADD")
+        layout.operator("pynodes.example_canvas", icon="FILE_BLEND")
         return
     from ..kernels import runtime
 
@@ -190,6 +191,14 @@ def draw_add_menu(self, context):
     op = lay.operator("node.add_node", text="Frame", icon="NODE")
     op.type = "NodeFrame"
     op.use_transform = True
+    lay.separator()
+    lay.operator("pynodes.example_canvas", text="Example Canvas", icon="FILE_BLEND")
+
+
+def draw_workspace_menu(self, context):
+    lay = self.layout
+    lay.separator()
+    lay.operator("pynodes.add_workspace", text="Add Research Canvas Workspace", icon="NODETREE")
 
 
 _keymaps = []
@@ -234,10 +243,12 @@ classes = (PN_UL_kernels, PN_PT_kernels, PN_PT_cell, PN_PT_canvas)
 def register():
     bpy.types.NODE_HT_header.append(draw_header)
     bpy.types.NODE_MT_add.append(draw_add_menu)
+    bpy.types.TOPBAR_MT_workspace_menu.append(draw_workspace_menu)
     register_keymaps()
 
 
 def unregister():
     unregister_keymaps()
     bpy.types.NODE_MT_add.remove(draw_add_menu)
+    bpy.types.TOPBAR_MT_workspace_menu.remove(draw_workspace_menu)
     bpy.types.NODE_HT_header.remove(draw_header)

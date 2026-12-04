@@ -21,6 +21,7 @@ _shaders = {}
 
 BG_CODE = (0.118, 0.129, 0.153, 1.0)
 BG_CODE_EDIT = (0.125, 0.137, 0.165, 1.0)
+BG_NOTE = (0.135, 0.130, 0.118, 1.0)
 BG_OUT = (0.098, 0.102, 0.114, 1.0)
 BG_ERR = (0.20, 0.09, 0.10, 1.0)
 BG_STDERR = (0.16, 0.11, 0.09, 1.0)
@@ -40,14 +41,8 @@ MIN_TEXT_PX = 4.0
 
 # Python nodes cannot set a header color (Node.color_tag is read-only), so the overlay paints it.
 HEADER_H = 20.0  # node units
-HEADER_COLORS = {
-    "CODE": (0.215, 0.235, 0.275, 1.0),
-    "MARKDOWN": (0.235, 0.225, 0.285, 1.0),
-    "PNImageNode": (0.175, 0.250, 0.255, 1.0),
-    "PNVideoNode": (0.200, 0.215, 0.300, 1.0),
-    "ERROR": (0.440, 0.180, 0.190, 1.0),
-    "RUNNING": (0.190, 0.270, 0.400, 1.0),
-}
+HEADER_BASE = (0.155, 0.162, 0.180)
+ERROR_COLOR = (0.95, 0.36, 0.36)
 HEADER_TEXT = (0.90, 0.91, 0.93, 1.0)
 
 
@@ -60,6 +55,16 @@ def shader(name):
 
 # ---------------------------------------------------------------------------- primitives
 
+def _arc(cx, cy, r, a0, seg=6):
+    """Segments of a quarter circle starting at angle a0 (degrees)."""
+    pts = [(cx + r * math.cos(math.radians(a0 + 90 * i / seg)), cy + r * math.sin(math.radians(a0 + 90 * i / seg)))
+           for i in range(seg + 1)]
+    return list(zip(pts[:-1], pts[1:]))
+
+
+NODE_RADIUS = 4.0  # node units: Blender's node corner radius (BASIS_RAD = 0.2 * widget unit)
+
+
 class Rects:
     """Accumulates colored (rounded) rectangles and draws them in one batch."""
 
@@ -67,26 +72,46 @@ class Rects:
         self.pos = []
         self.col = []
 
-    def add(self, x0, y0, x1, y1, color, r=0.0):
+    def add(self, x0, y0, x1, y1, color, r=0.0, corners=(True, True, True, True)):
+        """Filled rectangle. r rounds the corners flagged in corners = (top-right, top-left, bottom-left,
+        bottom-right)."""
         if x1 <= x0 or y1 <= y0:
             return
         r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
-        if r < 1.0:
+        if r < 0.75 or not any(corners):
             self.pos += [(x0, y0), (x1, y0), (x1, y1), (x0, y0), (x1, y1), (x0, y1)]
             self.col += [color] * 6
             return
-        # center cross + 4 corner fans
         self.add(x0 + r, y0, x1 - r, y1, color)
         self.add(x0, y0 + r, x0 + r, y1 - r, color)
         self.add(x1 - r, y0 + r, x1, y1 - r, color)
-        seg = 5
-        for cx, cy, a0 in ((x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270)):
-            for i in range(seg):
-                t0 = math.radians(a0 + 90 * i / seg)
-                t1 = math.radians(a0 + 90 * (i + 1) / seg)
-                self.pos += [(cx, cy), (cx + r * math.cos(t0), cy + r * math.sin(t0)),
-                             (cx + r * math.cos(t1), cy + r * math.sin(t1))]
+        for (cx, cy, a0), rounded in zip(((x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180),
+                                          (x1 - r, y0 + r, 270)), corners):
+            if not rounded:
+                sx = cx if a0 in (0, 270) else cx - r
+                sy = cy if a0 in (0, 90) else cy - r
+                self.add(sx, sy, sx + r, sy + r, color)
+                continue
+            for pt0, pt1 in _arc(cx, cy, r, a0):
+                self.pos += [(cx, cy), pt0, pt1]
                 self.col += [color] * 3
+
+    def ring(self, x0, y0, x1, y1, color, r, w):
+        """Outline of a rounded rectangle, w wide, drawn inward from the given outer edge."""
+        if x1 - x0 < 2 * w or y1 - y0 < 2 * w:
+            return
+        r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+        ri = max(r - w, 0.0)
+        self.add(x0 + r, y1 - w, x1 - r, y1, color)
+        self.add(x0 + r, y0, x1 - r, y0 + w, color)
+        self.add(x0, y0 + r, x0 + w, y1 - r, color)
+        self.add(x1 - w, y0 + r, x1, y1 - r, color)
+        for cx, cy, a0 in ((x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270)):
+            outer = _arc(cx, cy, r, a0)
+            inner = _arc(cx, cy, ri, a0)
+            for (o0, o1), (i0, i1) in zip(outer, inner):
+                self.pos += [o0, o1, i1, o0, i1, i0]
+                self.col += [color] * 6
 
     def tri(self, a, b, c, color):
         self.pos += [a, b, c]
@@ -135,6 +160,10 @@ def subtract(rect, cut):
     return [r for r in out if r[2] - r[0] > 0.5 and r[3] - r[1] > 0.5]
 
 
+def _grow(r, d):
+    return (r[0] - d, r[1] - d, r[2] + d, r[3] + d)
+
+
 def intersect(a, b):
     r = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
     return r if r[2] > r[0] and r[3] > r[1] else None
@@ -181,16 +210,12 @@ def draw_canvas():
     base = gpu.state.scissor_get()
     region_rect = (0.0, 0.0, float(region.width), float(region.height))
 
-    # overlapping UI regions (sidebar, toolbar, headers with transparency) hide canvas content
-    covers = []
-    for r in ctx.area.regions:
-        if r.type in ("UI", "TOOLS", "HEADER", "TOOL_HEADER", "ASSET_SHELF") and r.width > 1 and r.height > 1:
-            cx0 = r.x - region.x
-            cy0 = r.y - region.y
-            covers.append((cx0, cy0, cx0 + r.width, cy0 + r.height))
+    # UI regions that overlap the canvas (sidebar, toolbar) are drawn later by Blender on top of this
+    # region with their own translucency, so content under them is left alone, like Blender's nodes.
 
     nodes = draw_order(tree)
-    rects = [xf.node_rect(n) for n in nodes]
+    # clip rects reach 3 px past each node so the header cover and selection outline are not cut off
+    rects = [_grow(xf.node_rect(n), 3.0) for n in nodes]
     gpu.state.blend_set("ALPHA")
     gpu.state.scissor_test_set(True)
     try:
@@ -208,13 +233,11 @@ def draw_canvas():
                 pieces = [q for p in pieces for q in subtract(p, rj)]
                 if not pieces or len(pieces) > 24:
                     break
-            for c in covers:
-                pieces = [q for p in pieces for q in subtract(p, c)]
             if not pieces:
                 continue
             clip = Clip(base, pieces)
             try:
-                draw_header(n, xf, clip, rects[i])
+                draw_header(n, xf, clip, xf.node_rect(n))
                 if n.bl_idname == "PNCellNode":
                     draw_cell(n, xf, clip)
                 elif n.bl_idname == "PNImageNode":
@@ -230,12 +253,31 @@ def draw_canvas():
         gpu.state.blend_set("NONE")
 
 
-def header_color(node):
+def _mix(c, a, base=HEADER_BASE):
+    return (base[0] + (c[0] - base[0]) * a, base[1] + (c[1] - base[1]) * a, base[2] + (c[2] - base[2]) * a, 1.0)
+
+
+def header_style(node):
+    """(header fill, chip text, chip color) for a canvas node."""
+    from .nodes import node_color
+
+    c = node_color(node)
     if node.bl_idname == "PNCellNode":
-        if node.state in ("ERROR", "RUNNING"):
-            return HEADER_COLORS[node.state]
-        return HEADER_COLORS[node.cell_type]
-    return HEADER_COLORS.get(node.bl_idname, HEADER_COLORS["CODE"])
+        if node.cell_type == "MARKDOWN":
+            return _mix(c, 0.30), "note", c
+        kname = node.resolved_kernel()
+        if node.state == "ERROR":
+            return _mix(ERROR_COLOR, 0.42), f"{kname}  error", ERROR_COLOR
+        if node.state == "RUNNING":
+            pulse = 0.38 + 0.10 * math.sin(time.time() * 5.0)
+            return _mix(c, pulse), f"{kname}  running", c
+        return _mix(c, 0.30), kname, c
+    if node.bl_idname == "PNImageNode":
+        img = node.image
+        return _mix(c, 0.26), (f"{img.size[0]}x{img.size[1]}" if img else "image"), c
+    if node.bl_idname == "PNVideoNode":
+        return _mix(c, 0.26), "video", c
+    return _mix(c, 0.2), "", c
 
 
 def draw_header(node, xf, clip, rect):
@@ -244,22 +286,24 @@ def draw_header(node, xf, clip, rect):
     hh = HEADER_H * k
     if hh < 3:
         return
-    hx0, hx1, hy1 = x0 - 1.0, x1 + 1.0, y1 + 1.5
+    # Blender's own header (in a color we cannot change) sits under ours. Cover it with the node's own
+    # rounded silhouette grown by e pixels, so no rim of it shows and the corners stay round.
+    e = 1.5
+    rad = NODE_RADIUS * k
+    hx0, hx1, hy1 = x0 - e, x1 + e, y1 + e
     hy0 = y1 - hh
-    col = header_color(node)
+    col, chip, chip_col = header_style(node)
     rects = Rects()
-    rad = min(4.0 * k, hh / 2)
-    rects.add(hx0, hy0, hx1, hy1, col, r=rad)
-    rects.add(hx0, hy0, hx1, hy0 + rad, col)  # square bottom corners
+    rects.add(hx0, hy0, hx1, hy1, col, r=rad + e, corners=(True, True, False, False))
     if node.select:
-        # repaint Blender's selection outline that the header now covers
+        # repaint Blender's selection outline where the header covered it, following the rounded corners
         active = node.id_data.nodes.active == node
         th = bpy.context.preferences.themes[0].node_editor
         oc = (*(th.node_active if active else th.node_selected)[:3], 1.0)
-        w = 1.5
-        rects.add(hx0, hy1 - w, hx1, hy1, oc)
-        rects.add(hx0, hy0, hx0 + w, hy1, oc)
-        rects.add(hx1 - w, hy0, hx1, hy1, oc)
+        sel = Rects()
+        sel.ring(x0 - e, rect[1] - e, x1 + e, y1 + e, oc, rad + e, max(1.5, 1.0 * layout.ui_scale()))
+    else:
+        sel = None
     # collapse chevron, where Blender draws its own
     ccx, ccy, s = x0 + 11.0 * k, y1 - hh / 2, 3.2 * k
     if s >= 1.5:
@@ -269,12 +313,24 @@ def draw_header(node, xf, clip, rect):
     px = 11.0 * k
     fid = fonts.ui()
 
+    # identity stripe along the bottom of the header
+    rects.add(hx0, hy0, hx1, hy0 + max(1.0, 1.6 * k), (*chip_col, 0.9))
+
     def paint():
         rects.draw()
+        if sel is not None:
+            sel.draw()
         if px >= MIN_TEXT_PX:
             blf.size(fid, px)
+            chip_w = 0.0
+            if chip:
+                chip_w = blf.dimensions(fid, chip)[0]
+                blf.color(fid, *chip_col, 1.0)
+                blf.position(fid, hx1 - 10 * k - chip_w, ccy - px * 0.36, 0)
+                blf.draw(fid, chip)
+                chip_w += 14 * k
             blf.color(fid, *HEADER_TEXT)
-            avail = hx1 - (x0 + 22 * k) - 8 * k
+            avail = hx1 - (x0 + 22 * k) - 8 * k - chip_w
             text = label
             if blf.dimensions(fid, text)[0] > avail:
                 while text and blf.dimensions(fid, text + "…")[0] > avail:
@@ -324,23 +380,40 @@ def _draw_code(node, xf, clip, box, editing, font_px):
     k = xf.k
     rects = Rects()
     rad = 4 * k
-    rects.add(*box, BG_CODE_EDIT if editing else BG_CODE, rad)
-    rects.add(box[0], box[1], box[0] + 3.0 * k, box[3], STATE_COLORS.get(node.state, STATE_COLORS["IDLE"]),
-              min(rad, 1.5 * k))
+    note = node.cell_type == "MARKDOWN"
+    sw = 3.0 * k  # kernel/state stripe on the left edge, part of the box's rounded shape
+    stripe = (0.93, 0.80, 0.45, 0.8) if note else STATE_COLORS.get(node.state, STATE_COLORS["IDLE"])
+    edge = Rects()
+    edge.add(*box, stripe, rad)
+    clip.run((box[0], box[1], box[0] + sw, box[3]), edge.draw)
     if node.state == "RUNNING":
-        # animated sweep on the state bar
         t = time.time() % 1.2 / 1.2
         hh = box[3] - box[1]
         yy = box[3] - t * hh
-        rects.add(box[0], max(box[1], yy - 0.25 * hh), box[0] + 3.0 * k, yy, (0.75, 0.88, 1.0, 1.0))
+        sweep = Rects()
+        sweep.add(*box, (0.75, 0.88, 1.0, 1.0), rad)
+        clip.run((box[0], max(box[1], yy - 0.25 * hh), box[0] + sw, yy), sweep.draw)
+    rects.add(box[0] + sw, box[1], box[2], box[3], BG_CODE_EDIT if editing else (BG_NOTE if note else BG_CODE),
+              rad, corners=(True, False, False, True))
     if editing:
-        rects.outline(*box, EDIT_BORDER, max(1.0, 1.2 * k))
+        rects.ring(*box, EDIT_BORDER, rad, max(1.0, 1.2 * k))
     tx, ty = _code_text_origin(box, k)
     if node.cell_type == "MARKDOWN" and not editing:
         clip.run(box, rects.draw)
         lay = markdown.layout(node.code or "*empty markdown cell, double-click to edit*",
                               (box[2] - box[0]) / k - 2 * CODE_PAD - 4.0)
         clip.run(box, lambda: _draw_markdown(lay, tx, ty, k, xf, right=box[2] - CODE_PAD * k))
+        return
+    if not node.code and not editing:
+        clip.run(box, rects.draw)
+        if font_px >= MIN_TEXT_PX:
+            def hint():
+                fid = fonts.ui()
+                blf.size(fid, font_px)
+                blf.color(fid, *DIM)
+                blf.position(fid, tx, ty - (LINE - (LINE - FONT) / 2 - FONT * 0.23) * k, 0)
+                blf.draw(fid, "Double-click to write code.  Shift+Enter runs it.")
+            clip.run(box, hint)
         return
     cw = _mono_cw(font_px)
     lines = textfx.highlight_cached(node.code)

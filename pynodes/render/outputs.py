@@ -51,6 +51,23 @@ def clear_outputs(node):
     node.results.clear()
 
 
+_RULE = re.compile(r"^-{10,}$")
+_PAD = re.compile(r"(\S)( {3,})(?=\S)")
+
+
+def tidy_traceback(text):
+    """IPython tracebacks are laid out for an 80+ column terminal: a dashed rule and a header padded
+    with spaces to the right edge. Drop the rule and the padding so they read well in narrow cells."""
+    from ..canvas import textfx
+
+    out = []
+    for line in text.split("\n"):
+        if _RULE.match(textfx.strip_ansi(line).strip()):
+            continue
+        out.append(_PAD.sub(r"\1  ", line))
+    return "\n".join(out)
+
+
 def add_error_text(node, text):
     if node is None:
         return
@@ -96,7 +113,7 @@ def handle_iopub(node, msg_type, c, metadata):
     elif msg_type == "error":
         tb = c.get("traceback") or []
         r = _new(node, "ERROR")
-        r.text = "\n".join(tb) if tb else f"{c.get('ename', 'Error')}: {c.get('evalue', '')}"
+        r.text = tidy_traceback("\n".join(tb)) if tb else f"{c.get('ename', 'Error')}: {c.get('evalue', '')}"
     elif msg_type == "clear_output":
         if c.get("wait"):
             runtime.PENDING_CLEAR.add(node.uid)

@@ -12,7 +12,7 @@ Requires Blender 5.0 or newer (developed on 5.3).
 
 **Cells that feel like JupyterLab.** Syntax-highlighted code drawn inside the node, edited in place. Outputs render below the code: text with ANSI colors, tracebacks, pandas tables, matplotlib figures, PNG/JPEG/SVG, HTML, markdown and video. `IPython.display` works, including `update_display` and `clear_output`.
 
-**Several kernels on one canvas.** Each cell picks its kernel. Values pass between kernels through links: the input socket becomes a variable in the receiving cell. When a value leaves the Blender kernel, Blender data is converted into plain arrays (images become `(H, W, 4)` float arrays, mesh objects become `verts`/`faces`/`matrix_world`).
+**Several kernels on one canvas, color coded.** Each cell picks its kernel, and each kernel has a color: python cells are blue, Blender cells orange, remote and other kernels get their own colors. The header, the output socket and the wires carry that color, so you can see at a glance where code runs and where data crosses from one kernel to another. Notes are gold, image and video nodes teal and violet. Values pass between kernels through links: the input socket becomes a variable in the receiving cell. When a value leaves the Blender kernel, Blender data is converted into plain arrays (images become `(H, W, 4)` float arrays, mesh objects become `verts`/`faces`/`matrix_world`).
 
 ![numpy mesh into Blender, rendered, and read back](docs/images/mesh.jpg)
 
@@ -22,13 +22,15 @@ Requires Blender 5.0 or newer (developed on 5.3).
 
 ![download with curl, then pandas and matplotlib](docs/images/data.jpg)
 
+![ffmpeg called from a cell, the video plays inline](docs/images/shell.jpg)
+
 **Remote kernels over ssh.** Add a kernel of kind SSH with a host and a remote Python that has `ipykernel` installed. The extension forwards the kernel ports through ssh and starts the kernel remotely. The remote kernel stops when the ssh connection closes for any reason, so a crash on your side does not leave processes running on the server.
 
 ![a cell running on a GPU machine, plotted locally](docs/images/remote.jpg)
 
 **A reference board.** Drag images and videos from Finder or Explorer onto the canvas and they pack into rows. Videos play inline (decoded with ffmpeg). An image node linked into a cell passes its file path. Notebooks (`.ipynb`), `.py` and `.md` files, data files (csv, parquet, json, npy, h5, pickle and others) and 3D files can also be dropped and turn into cells.
 
-![images and a video on the canvas, one linked into an edge detection cell](docs/images/board.jpg)
+![every HDRI that ships with Blender on a board, one read by the Blender kernel and analyzed in python](docs/images/board.jpg)
 
 **Saved with the .blend file.** Code, outputs and images are stored in the .blend, so a canvas reopens with its results. Notebooks can be imported and exported.
 
@@ -42,7 +44,9 @@ tools/build.sh install
 
 `tools/build.sh` downloads the pyzmq wheels, builds `dist/pynodes-<version>.zip` with `blender -c extension build`, and installs it into Blender's `user_default` repository. Set `BLENDER=/path/to/blender` if Blender is not at `/Applications/Blender.app`. You can also install the zip by hand from Edit > Preferences > Get Extensions > Install from Disk.
 
-Then in Blender switch any area to the **Research Canvas** editor (it is listed with the other node editors) and press **New Canvas** in the header.
+Then in Blender, right-click any workspace tab at the top of the window and choose **Add Research Canvas Workspace**. It opens a full-window canvas with a short welcome note. You can also switch any area to the **Research Canvas** editor (listed with the other node editors).
+
+To see a filled-in canvas, choose **Add > Example Canvas** (or the Example Canvas button on an empty canvas). It builds the canvas in the screenshots above, minus the ssh section, and runs it. The example renders in a scene of its own called "Example", so your scenes are left alone, and it writes its downloads to the extension's cache folder.
 
 ### Python for the `python` kernel
 
@@ -94,13 +98,14 @@ tools/build.sh install
 blender -b --python tests/test_headless.py -- $PWD/ENV/bin/python
 blender -b --python tests/test_editor.py
 blender -b --python tests/test_ssh.py -- HOST REMOTE_PYTHON $PWD/ENV/bin/python
+blender --python tests/test_workspace.py -- $PWD/ENV/bin/python
 
 # GUI scenes and screenshots (opens a window, runs the cells, saves PNGs, quits)
 blender --window-geometry 0 0 1800 1100 --python tests/gui_harness.py -- \
     --scene tests/scenes/demo.py --out /tmp/demo.png --python-env $PWD/ENV/bin/python
 ```
 
-`tests/scenes/demo.py` builds the canvas in the screenshots above. It reads `PN_DEMO_ASSETS` (a folder with a `board/` directory of images and videos) and optionally `PN_REMOTE_HOST` and `PN_REMOTE_PYTHON` for the ssh section.
+`tests/scenes/demo.py` builds the example canvas (`pynodes/canvas/examples.py`) for the screenshots above, plus an ssh section when `PN_REMOTE_HOST` and `PN_REMOTE_PYTHON` are set. `tests/test_workspace.py` checks the workspace template, the welcome canvas and the example (needs a window). `tools/make_workspace.py` regenerates `pynodes/data/workspace.blend`.
 
 Code layout:
 

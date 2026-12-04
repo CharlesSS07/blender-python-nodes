@@ -674,14 +674,18 @@ def cell_status_text(node):
     k = node.resolved_kernel()
     if node.state == "RUNNING":
         t = time.time() - STARTED.get(node.uid, time.time())
-        return f"[*]  {k}  {t:.1f}s"
+        return f"running  {t:.1f}s"
     if node.state == "QUEUED":
-        return f"[ ]  {k}  queued"
+        return "queued"
+    if node.state == "ERROR":
+        return f"[{node.execution_count}]  error" if node.execution_count else "error"
     if node.execution_count:
         stale = node.run_hash and node.is_stale(session_of(node.id_data, k))
-        el = f"  {node.elapsed:.2f}s" if node.elapsed < 10 else f"  {node.elapsed:.0f}s"
-        return f"[{node.execution_count}]  {k}{el}" + ("  (stale)" if stale else "")
-    return f"[ ]  {k}"
+        if stale:
+            return f"[{node.execution_count}]  edited, not run"
+        el = f"{node.elapsed:.2f}s" if node.elapsed < 10 else f"{node.elapsed:.0f}s"
+        return f"[{node.execution_count}]  {el}"
+    return "not run"
 
 
 def cell_status_icon(node):

@@ -30,6 +30,7 @@ TIMEOUT = float(arg("--timeout", "240"))
 pkg = next(m for m in sys.modules if m.endswith(".pynodes") and m.startswith("bl_ext"))
 runtime = importlib.import_module(pkg + ".kernels.runtime")
 bpy.context.preferences.view.show_splash = False
+bpy.context.preferences.view.smooth_view = 0  # view changes apply at once, before the next screenshot
 scene_ns = runpy.run_path(SCENE) if SCENE else {}
 state = {"t0": time.time(), "phase": "setup"}
 
@@ -111,10 +112,21 @@ def shoot():
         tree = bpy.data.node_groups[state["tree"]]
         with bpy.context.temp_override(window=win, area=area, region=region(area)):
             fn(tree, bpy.context)
-        state["pending_name"] = name
-        bpy.app.timers.register(_shoot_now, first_interval=1.0)
-        return None
     state["pending_name"] = name
+    state["settle"] = 20
+    bpy.app.timers.register(_settle, first_interval=0.1)
+    return None
+
+
+def _settle():
+    """Keep the editor redrawing for a moment: an idle window may skip a single redraw request."""
+    win, area = main_area()
+    area.tag_redraw()
+    for r in area.regions:
+        r.tag_redraw()
+    state["settle"] -= 1
+    if state["settle"] > 0:
+        return 0.1
     return _shoot_now()
 
 
@@ -124,6 +136,12 @@ def _shoot_now():
     out = OUT if not name else OUT.replace(".png", f"-{name}.png")
     with bpy.context.temp_override(window=win, area=area):
         bpy.ops.screen.screenshot_area(filepath=out)
+    img = bpy.data.images.load(out)
+    w, h = img.size[:]
+    bpy.data.images.remove(img)
+    if w < 16 or h < 16:
+        # macOS gives windows on a Space nobody is looking at no drawable: nothing to capture
+        print(f"SHOT-EMPTY {out} ({w}x{h}): the Blender window is not visible on screen")
     print("SHOT", out)
     if state["shots"]:
         bpy.app.timers.register(shoot, first_interval=0.3)

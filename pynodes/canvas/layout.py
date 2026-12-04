@@ -14,6 +14,7 @@ TOP_CELL = 68.0        # node top -> top of the reserved area in a cell (header,
 TOP_IMAGE = 46.0       # same for image nodes (header, output socket)
 TOP_IMAGE_EMPTY = 68.0
 TOP_VIDEO = 68.0
+TOP_NOTE = 30.0        # markdown note: header only (sockets hidden, no button row); calibrated
 PAD_X = 10.0           # left/right inset of node layout content
 
 FONT = 11.0            # code / text output font size
@@ -185,7 +186,7 @@ def video_content_height(node, info):
 
 def top_offset(node):
     if node.bl_idname == "PNCellNode":
-        return TOP_CELL
+        return TOP_NOTE if node.cell_type == "MARKDOWN" else TOP_CELL
     if node.bl_idname == "PNImageNode":
         return TOP_IMAGE if node.image else TOP_IMAGE_EMPTY
     if node.bl_idname == "PNVideoNode":
