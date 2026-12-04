@@ -37,7 +37,7 @@ Requires Blender 5.0 or newer (developed on 5.3).
 ## Install
 
 ```
-git clone <this repo>
+git clone https://github.com/CharlesSS07/blender-python-nodes.git
 cd blender-python-nodes
 tools/build.sh install
 ```
