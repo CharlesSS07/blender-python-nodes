@@ -127,3 +127,54 @@ Fixed in the extension after these notes, each with a test in `tests/test_headle
 - tools/ui: follows new windows (file browser, Preferences), and no longer fires the canvas double-click from the sidebar. Renaming in a UI list still needs Ctrl+click under tools/ui, because simulated events cannot produce Blender's double-click.
 
 Still open: input sockets sit at the bottom-left of a cell (Blender draws custom node inputs after the body), zoom to the mouse position is a Blender preference (Preferences > Navigation > Zoom to Mouse Position), node resizing needs a better grip, wide tables clip at the node edge, and notes do not push the cells below them down.
+
+## Re-test after the fixes (round 2)
+
+Relaunched with `tools/ui launch examples/llm_weights.blend`; the interp kernel runs from `examples/interp/.venv`. Every check below was done through the UI.
+
+Confirmed fixed:
+- Header Restart: the tooltip says it restarts every kernel of the canvas, and all three kernel dots go out after a click.
+- Namespace order in Run All: the effective-embedding cell defines `copy_best`, and the composition cell reads it. With the definer placed below and later to the right of the reader, Restart + Run All ran it first ([4] eff, then [5] comp). After the story re-layout (eff left of comp, inside frames), Restart + Run All again finished with every cell green and re-rendered the atlas.
+- "Running 5/8" shows in the header during a run.
+- New cells take the selected cell's kernel: Shift+Alt+A with the blender atlas cell selected gave a blender cell. Cells added from the Add menu land in the middle of the view.
+- The kernel field in the cell row and in the sidebar is a dropdown.
+- Socket rename: renaming a run cell's output from `out` to `a` shows "[2] output renamed, not run".
+- The blender kernel has `math` preloaded, and `render(scene=..., resolution=(96, 60), samples=1, array=True)` returns a (60, 96, 4) float32 array in 0.2 s.
+- stderr (the tqdm warning in the load cell) has its own muted background, distinct from stdout and from errors.
+- Markdown keeps intraword underscores (`copy_best`, `W_E`, `self_top1`). Zoomed-out notes show headings and bars.
+
+Not re-tested in this session: kernel cwd following the first save (needs a new unsaved file), multilayer EXR matcaps and image packing (hdri_board.blend), tools/ui following the Save As window, the sidebar double-click fix, and Ctrl+click rename in UI lists.
+
+New problems found this round:
+- Bug (data flow, silent): moving a node with G across a wire auto-inserts it into that link (Blender's node insert-on-link). That happened three times during the re-layout. The comp -> atlas link became comp -> evidence and evidence -> atlas, and pos -> atlas became pos -> OV -> eff -> atlas. Each inserted cell grew a new input socket (`atlas`, `pos_curve`, `Cell_004`). The atlas cell then failed with `NameError: name 'atlas' is not defined`, even though its input socket still showed a wire. The NameError for a linked input is the bad part: nothing says the link now comes from a different cell. The transfer should have brought over the evidence cell's DataFrame; why the value was dropped instead is not yet known. Fix: disable insert-on-link for canvas nodes (or for cells only), and report "input 'atlas' gets no value from <cell>" instead of a NameError. The stray unlinked inputs are still on the OV, eff and evidence cells.
+- The blender kernel has no IPython, so `IPython.display.Image(..., width=)` fails with ModuleNotFoundError. The kernel's own `Image` takes no width. An image output on the canvas is capped at its pixel width in node units, so widening the node does not enlarge a 1920 px render. Workaround in the atlas cell: show an upscaled copy (`img.copy().scale(3840, 2400)`). A `width=` on `Image` / display metadata would fix it.
+- "Max Output Lines" has no effect on images. Setting it to 400 made no difference; the field could say it only applies to text.
+- Ctrl+J is "Join Nodes" in Blender 5 and fails with "Selected nodes can't be joined". "Join in New Frame" is only in the Node menu, with no shortcut.
+- The sidebar again opened as a bare tab strip twice after N; clicking the Node tab opened it.
+- Markdown wrap: a long first paragraph in the heads note cut "itself" to "itse" at the right edge (the next line starts with "then"), so a word was clipped instead of wrapped.
+
+## Project 4, round 2: the IOI miss, fixed with an effective embedding
+
+What changed: a head in layer 1 or later never reads raw W_E. It reads the residual after block 0. The new cell builds, for every token, x = W_E + mean(W_pos[1:128]); adds the attention-0 output for the token attending to itself (c_proj of the value of ln_1(x)); adds MLP0 of the result; normalises each row as LayerNorm would (no gain, since gains are folded into W_V); and centres over the vocabulary. It then recomputes the OV copying score (sum of eigenvalues / sum of their absolute values, Elhage et al. 2021) and the self-map rates on 2000 common words. Layer 0 keeps raw W_E, since it really reads it.
+
+Result: the IOI heads now come out right. Name movers L9H6, L9H9, L10H0 go from 0.59, 0.26, 0.97 (W_E) to 1.00, 0.99, 1.00. Negative name movers L10H7, L11H10 go from -0.11, +0.99 to -1.00, -0.99, matching Wang et al. 2022 (arxiv.org/abs/2211.00593, Sec. 3.1). Either block-0 path alone is enough: W_E plus attention-0 gives 0.98, 0.98, 0.99, -0.99, -0.94, and MLP0's output alone gives 0.99, 0.99, 1.00, -0.99, -0.99. So "MLP0 is the effective embedding" is not the whole story here: the attention-0 self path flips the signs too.
+
+Side effects, reported honestly: 20 of 144 heads change copying score by more than 0.5 (82 heads above 0.5, 19 below -0.5 with the effective embedding). Some first-round labels did not survive. L9H3 and L10H9 were the top self-map copiers through W_E (0.87, 0.80) and drop to 0.41 and 0.01. L4H7 was the strongest suppressor (bottom-1 0.99) and drops to 0.03 (its copy score stays -0.82). L1H11 drops to 0.22. Self top-1 with the effective embedding: L7H2 0.89, L6H9 0.74, L7H10 0.74, L8H1 0.71, L7H1 0.62, L9H9 0.62, so the induction heads are the clearest copiers. Self bottom-1: L8H10 0.72, L10H7 0.68, L11H10 0.57, L5H11 0.49. L8H10 is one of the IOI paper's S-inhibition heads.
+
+Updated on the canvas: the findings note rewritten with these numbers and a "corrected from the first version" paragraph; a new note under the effective-embedding cell with the before/after; the intro note mentions the effective embedding; the evidence table has W_E and effective columns. The atlas colours tiles by the effective-embedding score, drops the "L4H7 suppresses" callout, and says in the subtitle that tokens are read through layer 0's output. shots/p4_atlas.png is replaced.
+
+Caveat: the effective embedding assumes a token attending only to itself at an average position, which is the usual approximation but not what happens mid-sentence.
+
+## Story layout
+
+The canvas now reads left to right in five frames, each with a 64 px label legible at overview zoom: 1 Setup (intro note, load cell), 2 Embeddings (positions, tokens), 3 Heads: what each one writes (OV cell, effective-embedding cell, and the note explaining the change under them), 4 Circuits: who reads whom (composition, evidence table, findings note), 5 Atlas (the render, shown at 3840 px so it fills most of the overview). Restart + Run All works in this layout (see above). shots/p4_overview.png is replaced.
+
+Layout friction: moving nodes with G, then a click, works well; frames come from Node > Join in New Frame, then F2 to rename and Label Size in the sidebar. The insert-on-link bug above is the one real trap: after any re-layout, check that every wire still goes where it did.
+
+## Fixed after round 2
+
+- Insert-on-link: dragging a cell across a wire no longer splices it in. The canvas restores the original wire, drops the input the dragged cell would have gained, and moves cells pushed by auto-offset back. Checked with G-drag through tools/ui, and with a test in tests/test_headless.py.
+- A linked input whose link is invalid (a loop between cells) or muted now stops the cell with "Input 'x' gets no value: its link from 'Cell' is invalid..." instead of a NameError inside the code.
+- The Max Output Lines tooltip says it applies to text only.
+
+Still open from round 2: no `width=` for images shown from the blender kernel, Ctrl+J is Blender's Join Nodes (Join in New Frame has no shortcut), the sidebar sometimes opens as a bare tab strip, and one markdown line clipped a word at the right edge. The stray unlinked inputs on the OV, eff and evidence cells in llm_weights.blend are harmless and were left as the tester saved them.

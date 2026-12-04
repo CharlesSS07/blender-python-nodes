@@ -128,11 +128,14 @@ class PNCanvasTree(bpy.types.NodeTree):
                                    description="Kernel used by cells that do not choose one")
 
     def update(self):
-        # links dropped on a cell's "+" socket become named inputs (deferred: no edits during update)
+        # Blender splices a node dragged across a wire into that wire. On a canvas that silently changes which
+        # cell feeds which, so such insertions are undone (deferred: no edits during update).
+        if _find_insertions(self):
+            _schedule_link_fixes()
+        # links dropped on a cell's "+" socket become named inputs
         for link in self.links:
             if link.to_socket.bl_idname == "PNAddSocket":
-                if not bpy.app.timers.is_registered(_promote_add_links):
-                    bpy.app.timers.register(_promote_add_links, first_interval=0.0)
+                _schedule_link_fixes()
                 break
 
     def ensure_kernels(self):
@@ -148,10 +151,87 @@ class PNCanvasTree(bpy.types.NodeTree):
             self.default_kernel = "python"
 
 
+_LINKS = {}  # tree name -> set of link keys at the last update
+_REMOVED = {}  # tree name -> [(time, link key)] removed in the last second
+_INSERTIONS = {}  # tree name -> [(removed key, added key in, added key out)]
+
+
+def _link_key(link):
+    return (link.from_node.name, link.from_socket.identifier, link.to_node.name, link.to_socket.identifier)
+
+
+def _find_insertions(tree):
+    """Spot Blender's insert-on-link: a link a->b replaced by a->x and x->b within a moment (one transform)."""
+    import time
+
+    now = time.monotonic()
+    cur = {_link_key(l) for l in tree.links if l.from_node and l.to_node}
+    prev = _LINKS.get(tree.name)
+    _LINKS[tree.name] = cur
+    recent = [(t, k) for t, k in _REMOVED.get(tree.name, []) if now - t < 1.0 and k not in cur]
+    if prev is not None:
+        recent += [(now, k) for k in prev - cur]
+    _REMOVED[tree.name] = recent
+    found = []
+    for _, (a, a_s, b, b_s) in recent:
+        into = next((k for k in cur if k[0] == a and k[1] == a_s and k[2] not in (a, b)), None)
+        if into is None:
+            continue
+        outof = next((k for k in cur if k[0] == into[2] and k[2] == b and k[3] == b_s), None)
+        if outof is not None:
+            found.append(((a, a_s, b, b_s), into, outof))
+    if found:
+        # Blender then animates "auto-offset", pushing the cells after the inserted one aside; put them back
+        locs = {n.name: tuple(n.location) for n in tree.nodes if not n.select}
+        _schedule_restore(tree.name, locs)
+        done = {f[0] for f in found}
+        _REMOVED[tree.name] = [(t, k) for t, k in recent if k not in done]
+        _INSERTIONS.setdefault(tree.name, []).extend(found)
+    return bool(found)
+
+
+def _schedule_restore(tree_name, locs):
+    def restore():
+        tree = bpy.data.node_groups.get(tree_name)
+        if tree is not None:
+            for name, loc in locs.items():
+                n = tree.nodes.get(name)
+                if n is not None and tuple(n.location) != loc:
+                    n.location = loc
+        return None
+
+    bpy.app.timers.register(restore, first_interval=0.6)
+
+
+def _schedule_link_fixes():
+    if not bpy.app.timers.is_registered(_promote_add_links):
+        bpy.app.timers.register(_promote_add_links, first_interval=0.0)
+
+
+def _undo_insertions(tree):
+    def sock(node_name, ident, out):
+        node = tree.nodes.get(node_name)
+        if node is None:
+            return None
+        return next((x for x in (node.outputs if out else node.inputs) if x.identifier == ident), None)
+
+    for orig, into, outof in _INSERTIONS.pop(tree.name, []):
+        for key in (into, outof):
+            for link in list(tree.links):
+                if _link_key(link) == key:
+                    tree.links.remove(link)
+        src, dst = sock(orig[0], orig[1], True), sock(orig[2], orig[3], False)
+        if src is not None and dst is not None:
+            tree.links.new(src, dst)
+    _LINKS[tree.name] = {_link_key(l) for l in tree.links if l.from_node and l.to_node}
+
+
 def _promote_add_links():
     for tree in bpy.data.node_groups:
         if tree.bl_idname != TREE_ID:
             continue
+        if tree.name in _INSERTIONS:
+            _undo_insertions(tree)
         for link in list(tree.links):
             if link.to_socket.bl_idname != "PNAddSocket":
                 continue
@@ -291,7 +371,7 @@ class PNCellNode(PNCanvasNode, bpy.types.Node):
     show_code: BoolProperty(name="Show Code", default=True)
     show_output: BoolProperty(name="Show Output", default=True)
     max_lines: IntProperty(name="Max Output Lines", default=60, min=1,
-                           description="Long text outputs show their last lines")
+                           description="Text outputs longer than this show only their last lines. Images and video are not affected")
     out_name: StringProperty(name="Output Name", default="out", update=_out_name_update,
                              description="Name of the result socket. It carries the variable of this name if the cell "
                                          "defines one, otherwise the value of the last expression")

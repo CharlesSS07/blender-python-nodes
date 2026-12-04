@@ -25,6 +25,7 @@ Blender extension (Blender 5.0+, developed on 5.3, Python 3.13) that draws Jupyt
 - Kernels die with Blender: `JPY_PARENT_PID` for local kernels, an atexit kill list, and for ssh a remote `sh` wrapper that kills the kernel when stdin (kept open by us) hits EOF.
 - Values leaving the Blender kernel go through `blender_kernel.portable()` (Image -> array, mesh Object -> verts/faces dict).
 - A cell's output socket carries the variable named like the socket if the cell assigns it at top level (`runtime.assigned_names`), else the last expression (`Out`).
+- Blender splices a node dragged across a wire into it (insert-on-link, no per-tree switch; auto-offset is a global preference). `nodes._find_insertions` spots a->b replaced by a->x + x->b within 1 s (the changes arrive in separate `update` calls), restores the wire and puts auto-offset neighbours back.
 - Canvases need `use_fake_user` or they vanish on save (0 users).
 
 ## Machine-specific

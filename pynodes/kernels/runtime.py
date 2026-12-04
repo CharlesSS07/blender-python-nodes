@@ -469,6 +469,16 @@ class Job:
             code = node.code
             from ..render import outputs
 
+            broken = [s for s in node.inputs if s.bl_idname == "PNSocket" and s.is_linked and s.links
+                      and (not s.links[0].is_valid or s.links[0].is_muted)]
+            if broken:
+                s0 = broken[0]
+                why = "muted" if s0.links[0].is_muted else "invalid (it makes a loop between cells)"
+                outputs.add_error_text(node, f"Input '{s0.name}' gets no value: its link from "
+                                             f"'{s0.links[0].from_node.label or s0.links[0].from_node.name}' is "
+                                             f"{why}. Reconnect or remove it.")
+                self._abort_cell(uid)
+                return
             for name, kind, src_uid, src_kernel, path in inputs:
                 if not name.isidentifier():
                     outputs.add_error_text(node, f"Input '{name}' is not a valid Python name. Rename it in the "

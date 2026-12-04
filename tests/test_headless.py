@@ -161,5 +161,23 @@ ops.export_notebook(t2, nb)
 made = ops.import_notebook(t2, nb, (2000, 0))
 check(len(made) == 9 and any(r.kind == "IMAGE" for n in made for r in n.results), "ipynb roundtrip")
 
+# dragging a cell across a wire must not splice it into the wire (Blender's insert-on-link)
+cn = importlib.import_module(pkg + ".canvas.nodes")
+ti = bpy.data.node_groups.new("Ins", "PNCanvasTree")
+ia, ix, ib = (ti.nodes.new("PNCellNode") for _ in range(3))
+iadd = [s for s in ib.inputs if s.bl_idname == "PNAddSocket"][0]
+ti.links.new(ia.outputs[0], iadd)
+cn._promote_add_links()
+ti.update()
+before = {cn._link_key(l) for l in ti.links}
+dst = ti.links[0].to_socket
+ti.links.remove(ti.links[0])
+ti.links.new(ia.outputs[0], [s for s in ix.inputs if s.bl_idname == "PNAddSocket"][0])
+ti.links.new(ix.outputs[0], dst)
+ti.update()
+cn._promote_add_links()
+check({cn._link_key(l) for l in ti.links} == before and not any(s.bl_idname == "PNSocket" for s in ix.inputs),
+      "insert-on-link is undone")
+
 runtime.shutdown_all()
 print("RESULT", "OK" if not fails else f"{len(fails)} FAILED: {fails}")
