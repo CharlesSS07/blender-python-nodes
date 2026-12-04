@@ -4,7 +4,7 @@ Blender extension (Blender 5.0+, developed on 5.3, Python 3.13) that draws Jupyt
 
 ## Testing
 - Use an isolated profile: `export BLENDER_USER_RESOURCES=<scratch>/bres`. Its `extensions/user_default/pynodes` can be a symlink to the repo's `pynodes/` so edits apply without rebuilding.
-- `ENV/` is the uv test env, defined in `pyproject.toml` + `uv.lock`; create it with `UV_PROJECT_ENVIRONMENT=ENV uv sync`. Pass `$PWD/ENV/bin/python` to the tests.
+- `.venv/` is the uv test env, defined in `pyproject.toml` + `uv.lock`; create it with `uv sync`. Pass `$PWD/.venv/bin/python` to the tests.
 - Headless: `tests/test_headless.py` (kernels, value passing, outputs, save/reload, ipynb), `tests/test_editor.py` (editor keys via fake events), `tests/test_ssh.py HOST REMOTE_PY` (remote kernel, checks nothing is left running remotely).
 - GPU drawing only works with a window: `tests/gui_harness.py --scene tests/scenes/X.py` opens Blender, runs cells, screenshots, quits. Look at the PNGs.
 - Never use `--enable-event-simulate` for GUI runs: it blocks all real mouse/keyboard input and the window looks frozen to the user.

@@ -1,7 +1,7 @@
 """GUI harness: build a canvas with a scene script, run cells, take screenshots, quit.
 
   BLENDER_USER_RESOURCES=<profile> blender --window-geometry 0 0 1600 1000 --python tests/gui_harness.py -- \\
-      --scene tests/scenes/basic.py --out shot.png [--python-env ENV/bin/python] [--keep]
+      --scene tests/scenes/basic.py --out shot.png [--python-env .venv/bin/python] [--keep]
 
 The scene script defines build(tree, ctx) and optionally view(tree, area) and shots() -> list of (name, fn).
 """

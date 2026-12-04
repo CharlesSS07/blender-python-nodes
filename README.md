@@ -90,19 +90,19 @@ The sidebar (N) has the kernel list, the active cell's settings and canvas tools
 ## Development
 
 ```
-UV_PROJECT_ENVIRONMENT=ENV uv sync          # test env from pyproject.toml / uv.lock
+uv sync                  # test env in .venv/, from pyproject.toml and uv.lock
 export BLENDER_USER_RESOURCES=/tmp/pynodes-profile   # isolated Blender profile for tests
 tools/build.sh install
 
 # headless tests
-blender -b --python tests/test_headless.py -- $PWD/ENV/bin/python
+blender -b --python tests/test_headless.py -- $PWD/.venv/bin/python
 blender -b --python tests/test_editor.py
-blender -b --python tests/test_ssh.py -- HOST REMOTE_PYTHON $PWD/ENV/bin/python
-blender --python tests/test_workspace.py -- $PWD/ENV/bin/python
+blender -b --python tests/test_ssh.py -- HOST REMOTE_PYTHON $PWD/.venv/bin/python
+blender --python tests/test_workspace.py -- $PWD/.venv/bin/python
 
 # GUI scenes and screenshots (opens a window, runs the cells, saves PNGs, quits)
 blender --window-geometry 0 0 1800 1100 --python tests/gui_harness.py -- \
-    --scene tests/scenes/demo.py --out /tmp/demo.png --python-env $PWD/ENV/bin/python
+    --scene tests/scenes/demo.py --out /tmp/demo.png --python-env $PWD/.venv/bin/python
 ```
 
 `tests/scenes/demo.py` builds the example canvas (`pynodes/canvas/examples.py`) for the screenshots above, plus an ssh section when `PN_REMOTE_HOST` and `PN_REMOTE_PYTHON` are set. `tests/test_workspace.py` checks the workspace template, the welcome canvas and the example (needs a window). `tools/make_workspace.py` regenerates `pynodes/data/workspace.blend`.

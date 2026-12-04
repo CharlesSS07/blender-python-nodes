@@ -1,6 +1,6 @@
 # Development and test environment for the extension (the `python` kernel used by the tests and examples).
 # The extension itself is packaged from pynodes/blender_manifest.toml, not from this file.
-#   UV_PROJECT_ENVIRONMENT=ENV uv sync
+#   uv sync   (creates .venv/)
 
 [project]
 name = "pynodes-dev"
