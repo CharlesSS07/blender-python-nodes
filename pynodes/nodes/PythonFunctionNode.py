@@ -1,3 +1,7 @@
+import inspect
+import traceback
+from inspect import trace
+
 import pynodes
 from pynodes import nodes
 import numpy as np
@@ -12,28 +16,6 @@ def multiply(a, b): # use typing to indicate what kind of input sockets to displ
 
 '''
 
-class GetTextEditorInWindow(bpy.types.Operator):
-    bl_idname = "node.get_text_editor_in_window"
-    bl_label = "Get Text Editor in Window"
-    bl_property = "active_text_editor"
-
-    # def execute(self, context):
-    #     text_editors = [a.type == 'TEXT_EDITOR' for a in context.screen.areas]
-    #     if len(text_editors) == 0:
-    #         self.report({"WARNING"}, "Open a text editor to edit node text.")
-    #         raise Exception("No text editor found!")
-    #
-    #     return text_editors[0] # or the one which already has a node opened in it
-
-    def invoke(self, context, event):
-        text_editors = [a.type == 'TEXT_EDITOR' for a in context.screen.areas]
-        if len(text_editors) == 0:
-            self.report({"WARNING"}, "Open a text editor to edit node text.")
-            return {'CANCELLED'}
-        bpy.context.active_text_editor = text_editors[0]
-
-pynodes.registry.node_classes.append(GetTextEditorInWindow)
-
 class PythonFunctionNode(nodes.PythonNode):
     # === Basics ===
     # Description string
@@ -41,55 +23,126 @@ class PythonFunctionNode(nodes.PythonNode):
     # Optional identifier string. If not explicitly defined, the python class name is used.
     bl_idname = 'PythonFunctionNode'
     # Label for nice name display
-    bl_label = "Python"
+    bl_label = "Function"
 
-    function_filehandle: bpy.props.StringProperty(
-        name='File Name',
-        default=default_function,
-        subtype='FILE_PATH',
-        update=lambda s, c: s.update()
+    text: bpy.props.PointerProperty(
+        type=bpy.types.Text,
+        name="Active Text Editor",
+        update=lambda s,c:s.reload_sockets()
     )
 
-    function_code: bpy.props.StringProperty(
-        name='Function Code',
-        default=default_function,
-        update=lambda s, c: s.update()
+    status: bpy.props.EnumProperty(
+        name="status",
+        items=(
+            ('ERROR',       "Error", ""),
+            ('EVALUATED',   "Evaluated", ""),
+            ('UNEVALUATED', "Not Evaluated", ""),
+        )
     )
 
     def draw_buttons(self, context, layout):
-        layout.prop(self, "function_filehandle", text='')
+
+        if self.status=='ERROR':
+            layout.label(text="Error", icon='ERROR')
+        elif self.status == 'EVALUATED':
+            layout.label(text="Passed", icon='RADIOBUT_ON')
+        elif self.status == 'UNEVALUATED':
+            layout.label(text="Not Evaluated", icon='RADIOBUT_OFF')
+        else:
+            layout.label(text="Unknown State", icon='QUESTION')
+
+        # layout.separator()
 
         row = layout.row(align=True)
+        row.template_ID(
+            self,
+            "text",
+            new="text.new", # should be replaced with something that creates new file "Node.xxx.py", not "Text"
+            unlink="text.unlink",
+            open="text.open"
+        )
 
-        text_editor = bpy.ops.node.get_text_editor_in_window()
-        for s in text_editor.spaces:
-            if s.type == 'TEXT_EDITOR':
-                st = s
-                break
-
-        row.template_ID(st, "text", new="text.new",
-                        unlink="text.unlink", open="text.open")
 
     def init(self, context):
         super().init(context)
-        self.outputs.new(pynodes.PyObjectSocket.bl_idname, "Random Matrix")
+        self.status = 'UNEVALUATED'
+        self.width *= 2
+        self.kernel = None
 
     def run(self):
 
+        posargs = [
+            input
+            for input in self.inputs if
+            input.bl_idname == pynodes.PyObjectVarArgSocket.bl_idname or
+            input.bl_idname == pynodes.PyObjectSocket.bl_idname
+        ]
+        kwargs = [
+            input
+            for input in self.inputs if input.bl_idname == pynodes.PyObjectKwArgSocket.bl_idname
+        ]
 
-        self.set_output("Random Matrix", r)
+        # get the values
+        posvals = [
+            self.get_input(input.name)
+            for input in posargs if not input.is_empty()
+        ]
+
+        kwdict = dict({
+            input.name: self.get_input(input.name)
+            for input in kwargs if not input.is_empty()
+        })
+
+        # pass inputs to the function and run it
+        # print(posvals)
+        # print(kwdict)
+        output = self.kernel(*posvals, **kwdict)  # TODO: should this be ran in a scope somehow?
+
+        # send the output of the function to the output socket
+        self.set_output(self.outputs.keys()[0], output)
 
     def update(self):
         print('node updated')
 
-    def get_or_create_python_function_node_text_editor():
-        text_filehandle_name = f'Python Node Function: {bl_idname}'
-        if bpy.data.texts.get(text_filehandle_name) == None:
-            bpy.data.texts.new(text_filehandle_name)
-        return bpy.data.texts.get(text_filehandle_name)
+    def mark_dirty(self):
+        super().mark_dirty()
+        self.status = 'UNEVALUATED'
 
-    def set_function_editor_text(self):
-        self.get_or_create_python_function_node_text_editor().from_string(self.function_code)
+    def reload_sockets(self):
+        self.inputs.clear()
+        self.outputs.clear()
+
+        try:
+            # print(self.text)
+            # print(self.text.as_string())
+            scope = {}
+            exec(self.text.as_string(), scope)
+            self.kernel = [ scope[si] for si in scope if callable(scope[si]) and not inspect.isbuiltin(scope[si])][-1]
+            print(self.kernel)
+            sig = inspect.signature(self.kernel)
+
+            # stupid way of doing things but should work enough for now. (does not support typed well)
+            for i, arg in enumerate(sig.__str__()[1:-1].split(',')):
+                if '/' in arg:
+                    continue
+
+                if '=' in arg:
+                    key, value = arg.split('=')
+                    self.inputs.new(pynodes.PyObjectKwArgSocket.bl_idname, key.strip() )
+                    self.inputs[key.strip()].set_default(value.strip())
+                elif arg.strip() == '...' or arg.strip().startswith('*'):
+                    self.inputs.new(pynodes.PyObjectVarArgSocket.bl_idname, '*arg')
+                else:
+                    self.inputs.new(pynodes.PyObjectSocket.bl_idname, arg.strip())
+
+            self.outputs.new(pynodes.PyObjectSocket.bl_idname, str(type(sig.return_annotation)))
+
+            self.status = 'EVALUATED'
+        except Exception as e:
+            self.status = 'ERROR'
+            traceback.print_exc()
+
+
 
 
 

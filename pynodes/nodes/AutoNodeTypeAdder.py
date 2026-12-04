@@ -70,6 +70,8 @@ def add_node_type(func):
 
                 # add each of the function arguments as pins
                 for i, arg in enumerate(arglist):
+                    if '/' in arg:
+                        continue
                     if '=' in arg:
                         key, value = arg.split('=')
                         self.inputs.new(pynodes.PyObjectKwArgSocket.bl_idname, key.strip())
