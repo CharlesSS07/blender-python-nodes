@@ -1,0 +1,29 @@
+schema_version = "1.0.0"
+
+id = "pynodes"
+version = "2.0.0"
+name = "PyNodes Research Canvas"
+tagline = "Jupyter-style cells, outputs, images and video on a 2D canvas"
+maintainer = "Charles Strauss"
+type = "add-on"
+website = "https://github.com/CharlesSS07/blender-python-nodes"
+tags = ["Node", "Development", "Pipeline"]
+
+blender_version_min = "5.0.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+platforms = ["macos-arm64", "macos-x64", "linux-x64", "windows-x64"]
+
+wheels = [
+  "./wheels/pyzmq-27.3.0-cp312-abi3-macosx_10_15_universal2.whl",
+  "./wheels/pyzmq-27.3.0-cp312-abi3-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl",
+  "./wheels/pyzmq-27.3.0-cp312-abi3-win_amd64.whl",
+]
+
+[permissions]
+files = "Reads dropped files, writes outputs and notebook exports"
+network = "Connects to local and remote (ssh) Jupyter kernels"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc", ".DS_Store"]
