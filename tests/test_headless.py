@@ -104,10 +104,47 @@ runtime.run_cells(tree, [F.uid])
 wait(tree, 60)
 check(A.run_session == runtime.session_of(tree, "python") and F.state == "DONE", "stale upstream rerun")
 
-# persistence
+check("earlier kernel session" in runtime.cell_status_text(B), "restart marks cells as from an earlier session")
+B.out_name = "files_renamed"
+check("output renamed" in runtime.cell_status_text(B) and B.is_stale(runtime.session_of(tree, "python")),
+      "renaming the output socket makes the cell stale")
+R = cell("a = render(resolution=(32, 24), samples=1, engine='CYCLES', array=True)\n(a.shape, str(a.dtype), math.pi > 3)",
+         kernel="blender", y=-2400)
+runtime.run_cells(tree, [R.uid])
+wait(tree, 120)
+check(any("(24, 32, 4)" in r.text and "float32" in r.text and "True" in r.text for r in R.results),
+      "render(array=True) gives a float array; math preloaded")
+tree.nodes.remove(R)
+# Run All in reading order still runs a definer placed lower on the canvas before the cell that reads it
+U = cell("zz_total = zz_base * 2\nzz_total", y=-2600)
+D = cell("zz_base = 21", y=-2800)
+order = runtime.plan(tree, [n.uid for n in runtime.reading_order(tree, [U, D])])
+check(order.index(D.uid) < order.index(U.uid), "namespace dependency orders Run All")
+runtime.run_cells(tree, [U.uid])
+wait(tree, 60)
+check(D.state == "DONE" and any("42" in r.text for r in U.results), "running a cell pulls in the stale definer")
+tree.nodes.remove(U)
+tree.nodes.remove(D)
+md = importlib.import_module(pkg + ".canvas.markdown")
+spans = [sp.text for ln in md.layout("keep red_wax and snake_case, but _this_ is italic", 600).lines for sp in ln.spans]
+check(any("red_wax" in t for t in spans) and "this" in spans, "markdown keeps intraword underscores")
+
+# kernels started before the first save follow the .blend to its folder
+W = cell("import os\nos.getcwd()", y=-2000)
+WB = cell("import os\nos.getcwd()", kernel="blender", y=-2200)
+runtime.run_cells(tree, [W.uid, WB.uid])
+wait(tree, 60)
 c_name = C.name
-path = os.path.join(tempfile.mkdtemp(), "t.blend")
+path = os.path.realpath(os.path.join(tempfile.mkdtemp(), "t.blend"))
 bpy.ops.wm.save_as_mainfile(filepath=path)
+runtime.run_cells(tree, [W.uid, WB.uid])
+wait(tree, 60)
+check(all(any(os.path.dirname(path) in r.text for r in n.results) for n in (W, WB)), "kernels follow the first save")
+for n in (W, WB):
+    tree.nodes.remove(n)
+bpy.ops.wm.save_mainfile()
+
+# persistence
 runtime.shutdown_all()
 bpy.ops.wm.open_mainfile(filepath=path)
 t2 = bpy.data.node_groups["Test"]

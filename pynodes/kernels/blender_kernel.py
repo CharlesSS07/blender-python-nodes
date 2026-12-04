@@ -104,6 +104,8 @@ class BlenderKernel:
 
     # ------------------------------------------------------------------ namespace
     def _reset_namespace(self):
+        import math
+
         import bpy
         import mathutils
         import numpy as np
@@ -116,6 +118,7 @@ class BlenderKernel:
             "C": bpy.context,
             "D": bpy.data,
             "np": np,
+            "math": math,
             "mathutils": mathutils,
             "Vector": mathutils.Vector,
             "display": self.display,
@@ -220,8 +223,11 @@ class BlenderKernel:
             self._stream("stdout", f"Wall time: {time.perf_counter() - t0:.3f}s\n")
             return r
 
-    def render(self, scene=None, samples=None, resolution=None, engine=None, percentage=None):
-        """Render a scene and return the result as a packed Image (displayed when returned)."""
+    def render(self, scene=None, samples=None, resolution=None, engine=None, percentage=None, array=False):
+        """Render a scene and return the result as a packed Image (displayed when returned).
+
+        array=True returns the render as a float32 numpy array (H, W, 4) in scene-linear values, top row first,
+        without creating an Image: the form for parameter sweeps and measurements."""
         import bpy
 
         scene = scene or bpy.context.scene
@@ -243,6 +249,8 @@ class BlenderKernel:
                     saved_samples = scene.eevee.taa_render_samples
                     scene.eevee.taa_render_samples = samples
             bpy.ops.render.render(write_still=False, scene=scene.name)
+            if array:
+                return self._render_array(scene)
             tmp = os.path.join(tempfile.mkdtemp(prefix="pynodes-render-"), "render.png")
             bpy.data.images["Render Result"].save_render(tmp, scene=scene)
             img = bpy.data.images.load(tmp)
@@ -260,6 +268,32 @@ class BlenderKernel:
                     scene.cycles.samples = saved_samples
                 else:
                     scene.eevee.taa_render_samples = saved_samples
+
+    @staticmethod
+    def _render_array(scene):
+        import bpy
+        import numpy as np
+
+        fmt = scene.render.image_settings
+        saved = (fmt.file_format, fmt.color_depth, fmt.color_mode)
+        tmp = os.path.join(tempfile.mkdtemp(prefix="pynodes-render-"), "render.exr")
+        try:
+            fmt.file_format, fmt.color_depth, fmt.color_mode = "OPEN_EXR", "32", "RGBA"
+            bpy.data.images["Render Result"].save_render(tmp, scene=scene)
+        finally:
+            fmt.file_format, fmt.color_depth, fmt.color_mode = saved
+        img = bpy.data.images.load(tmp)
+        try:
+            w, h = img.size[:]
+            px = np.empty(w * h * 4, np.float32)
+            img.pixels.foreach_get(px)
+            return px.reshape(h, w, 4)[::-1].copy()
+        finally:
+            bpy.data.images.remove(img)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     # ------------------------------------------------------------------ value passing
     def export_value(self, key):

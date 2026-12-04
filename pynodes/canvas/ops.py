@@ -238,6 +238,12 @@ class PN_OT_restart_kernel(CanvasOp, bpy.types.Operator):
     kernel: StringProperty()
     stop: BoolProperty(default=False)
 
+    @classmethod
+    def description(cls, context, props):
+        if props.kernel:
+            return f"{'Stop' if props.stop else 'Restart'} the {props.kernel} kernel. Its variables are lost"
+        return "Restart every kernel of this canvas. Variables are lost and every cell becomes stale"
+
     def execute(self, context):
         from ..kernels import runtime
 
@@ -253,6 +259,42 @@ class PN_OT_restart_kernel(CanvasOp, bpy.types.Operator):
                     return _report_kernel_error(self, e)
         runtime.tag_all()
         return {"FINISHED"}
+
+
+class PN_OT_set_cell_kernel(CanvasOp, bpy.types.Operator):
+    """Run this cell on this kernel"""
+    bl_idname = "pynodes.set_cell_kernel"
+    bl_label = "Set Kernel"
+    bl_options = {"REGISTER", "UNDO"}
+
+    uid: StringProperty()
+    kernel: StringProperty()
+
+    def execute(self, context):
+        n = _cell(context.space_data.edit_tree, self.uid)
+        if n is None:
+            return {"CANCELLED"}
+        n.kernel = self.kernel
+        return {"FINISHED"}
+
+
+class PN_MT_cell_kernel(bpy.types.Menu):
+    """Choose the kernel this cell runs on"""
+    bl_idname = "PN_MT_cell_kernel"
+    bl_label = "Kernel"
+
+    def draw(self, context):
+        cell = getattr(context, "pn_cell", None)
+        if cell is None:
+            return
+        tree = cell.id_data
+        lay = self.layout
+        for k in tree.kernels:
+            op = lay.operator("pynodes.set_cell_kernel", text=k.name,
+                              icon="RADIOBUT_ON" if cell.resolved_kernel() == k.name else "RADIOBUT_OFF")
+            op.uid, op.kernel = cell.uid, k.name
+        lay.separator()
+        lay.label(text="Add or edit kernels in the sidebar (N)", icon="INFO")
 
 
 class PN_OT_clear_outputs(CanvasOp, bpy.types.Operator):
@@ -287,6 +329,37 @@ def _cursor(context):
     return float(loc[0]), float(loc[1])
 
 
+def _kernel_neighbour(context, tree, loc):
+    """The selected code cell, else the nearest code cell just above loc (overlapping it horizontally)."""
+    cells = [n for n in tree.nodes if n.bl_idname == "PNCellNode" and n.cell_type == "CODE"]
+    act = tree.nodes.active
+    if act in cells and act.select:
+        return act
+    S = layout.ui_scale(context)
+    best, best_d = None, 1200.0
+    for n in cells:
+        x, y = n.location_absolute
+        w, h = n.dimensions[0] / S, n.dimensions[1] / S
+        d = loc[1] - (y - h) if loc[1] <= y - h + 50 else None
+        if d is None or not (x - 200 <= loc[0] <= x + w):
+            continue
+        d = abs(d)
+        if d < best_d:
+            best, best_d = n, d
+    return best
+
+
+def _view_center(context):
+    """Node-space point a little left of and above the middle of the canvas region."""
+    area = context.area
+    region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
+    if region is None:
+        return _cursor(context)
+    S = layout.ui_scale(context)
+    vx, vy = region.view2d.region_to_view(region.width * 0.5, region.height * 0.6)
+    return vx / S - 300, vy / S
+
+
 def _deselect(tree):
     for n in tree.nodes:
         n.select = False
@@ -316,16 +389,25 @@ class PN_OT_add_cell(CanvasOp, bpy.types.Operator):
     def invoke(self, context, event):
         from . import draw  # noqa: F401
 
-        xf = layout.ViewXf(context)
-        self._loc = xf.inv(event.mouse_region_x, event.mouse_region_y)
+        from_menu = event.type in ("LEFTMOUSE", "RET", "NUMPAD_ENTER", "SPACE")
+        if context.region is not None and context.region.type == "WINDOW" and not from_menu:
+            xf = layout.ViewXf(context)
+            self._loc = xf.inv(event.mouse_region_x, event.mouse_region_y)
+        else:  # from a menu or header button: the mouse is over the menu, so use the middle of the view
+            self._loc = _view_center(context)
         return self.execute(context)
 
     def execute(self, context):
         tree = context.space_data.edit_tree
         tree.ensure_kernels()
         loc = getattr(self, "_loc", None) or _cursor(context)
+        kernel = self.kernel
+        if not kernel and self.cell_type == "CODE":
+            src = _kernel_neighbour(context, tree, loc)
+            if src is not None:
+                kernel = src.kernel  # runs of cells usually share a kernel: continue the one above
         _deselect(tree)
-        n = make_cell(tree, self.code, self.cell_type, (loc[0], loc[1]), self.kernel)
+        n = make_cell(tree, self.code, self.cell_type, (loc[0], loc[1]), kernel)
         n.select = True
         tree.nodes.active = n
         bpy.ops.pynodes.edit_cell("INVOKE_DEFAULT", uid=n.uid)
@@ -512,9 +594,16 @@ def import_paths(context, tree, paths, loc):
                 img = bpy.data.images.load(p, check_existing=True)
             except RuntimeError:
                 continue
+            if img.packed_file is None:
+                try:
+                    img.pack()  # a board travels with its .blend, like a PureRef file
+                except RuntimeError:
+                    pass
             n = tree.nodes.new("PNImageNode")
             n.image = img
-            iw, ih = img.size[:]
+            from ..render import exr
+
+            iw, ih = exr.image_size(img)
             aspect = iw / ih if iw and ih else 1.0
         else:
             n = tree.nodes.new("PNVideoNode")
@@ -885,7 +974,7 @@ class PN_OT_remove_input(CanvasOp, bpy.types.Operator):
         return {"FINISHED"}
 
 
-classes = (PN_OT_new_canvas, PN_OT_example_canvas, PN_OT_add_workspace, PN_OT_run_cell, PN_OT_run_selected, PN_OT_run_all, PN_OT_interrupt,
+classes = (PN_OT_set_cell_kernel, PN_MT_cell_kernel, PN_OT_new_canvas, PN_OT_example_canvas, PN_OT_add_workspace, PN_OT_run_cell, PN_OT_run_selected, PN_OT_run_all, PN_OT_interrupt,
            PN_OT_restart_kernel, PN_OT_clear_outputs, PN_OT_add_cell, PN_OT_add_cell_below, PN_OT_canvas_click,
            PN_OT_edit_active, PN_OT_add_image, PN_OT_import_files, PN_FH_canvas, PN_OT_export_notebook,
            PN_OT_kernel_add, PN_OT_kernel_remove, PN_OT_create_env, PN_OT_format_cell, PN_OT_remove_input)

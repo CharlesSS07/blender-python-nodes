@@ -16,7 +16,7 @@ Requires Blender 5.0 or newer (developed on 5.3).
 
 ![numpy mesh into Blender, rendered, and read back](docs/images/mesh.jpg)
 
-**Blender as a kernel.** The `blender` kernel runs cells inside Blender with `bpy`, `C`, `D`, `np` and `mathutils` already imported. `render()` renders the current scene and shows the result in the cell. Cells on this kernel can build scenes, set up materials and cameras, and hand results to the other kernels.
+**Blender as a kernel.** The `blender` kernel runs cells inside Blender with `bpy`, `C`, `D`, `np`, `math` and `mathutils` already imported. `render()` renders the current scene and shows the result in the cell; `render(array=True)` returns it as a float array in scene-linear values instead, for sweeps and measurements. Cells on this kernel can build scenes, set up materials and cameras, and hand results to the other kernels.
 
 **Shell commands.** `!cmd` runs a shell command and streams its output. `files = !ls *.csv` captures output lines into a variable. `{expr}` and `$var` expand Python values into the command. `%pip`, `%cd`, `%env` and `%time` work in the Blender kernel. Regular kernels use IPython's own versions.
 
@@ -33,6 +33,17 @@ Requires Blender 5.0 or newer (developed on 5.3).
 ![every HDRI that ships with Blender on a board, one read by the Blender kernel and analyzed in python](docs/images/board.jpg)
 
 **Saved with the .blend file.** Code, outputs and images are stored in the .blend, so a canvas reopens with its results. Notebooks can be imported and exported.
+
+## Example projects
+
+`examples/` holds four canvases built by operating Blender through its user interface, as a test of whether the tool holds up for real work. Open one with the extension installed and press Run All. `examples/NOTES.md` is the log from building them: what worked, what got in the way, and a comparison with JupyterLab for each project.
+
+![GPT-2 small rendered from its weights: 12 layers of attention heads, coloured by copying score, with composition curves](docs/images/llm-atlas.jpg)
+
+- `llm_weights.blend`: GPT-2 small read from its weights. Copying and suppression heads come from eigenvalues of each head's OV circuit, and composition scores between heads in different layers come from the weight matrices (Elhage et al. 2021). Together they recover the induction circuit: previous-token head L4H11 writes into induction heads L5H1, L5H5, L6H9, L7H2 and L7H10. The analysis runs in its own kernel (`uv sync --project examples/interp`, about 1 GB). A `blender` cell turns the results into the 3D atlas above, which stays in the file as a scene you can orbit.
+- `phase_curve.blend`: the phase curve of a rendered sphere. `blender` cells render 54 views at different sun angles and surface roughness, and `python` cells measure them: at roughness 0 Cycles matches the analytic Lambert sphere (geometric albedo 0.3331 against 1/3), and rough surfaces come out with the Moon's flat full disc.
+- `earthquakes.blend`: ten years of USGS M4.5+ earthquakes (downloaded on first run): Gutenberg-Richter fits per magnitude type and Omori aftershock decay for the M8+ events.
+- `hdri_board.blend`: Blender's bundled HDRIs and matcaps on an image board, with cells that measure light direction, colour temperature and how well 9 spherical-harmonic coefficients describe each one.
 
 ## Install
 

@@ -75,6 +75,9 @@ class KernelRuntime:
         self.impl = None
         self.started_at = time.time()
         self.boot_pending = False
+        self.cwd = ""
+        self.cwd_default = False  # started in the fallback folder because the .blend was not saved yet
+        self.chdir_pending = ""
         BY_ID[self.id] = self
         self._start(kdef)
 
@@ -89,6 +92,8 @@ class KernelRuntime:
         tree = bpy.data.node_groups.get(self.tree_name)
         cwd = bpy.path.abspath(kdef.cwd) if kdef.cwd else (os.path.dirname(bpy.data.filepath) if bpy.data.filepath
                                                             else os.path.expanduser("~"))
+        self.cwd = cwd
+        self.cwd_default = not kdef.cwd and not bpy.data.filepath
         try:
             if kdef.kind == "BLENDER":
                 self.impl = BlenderKernel(self._emit, cwd=cwd)
@@ -279,33 +284,151 @@ def cell_inputs(node):
     return out
 
 
+_USED_CACHE = {}
+
+
+def used_names(code):
+    """Global names a cell reads (anywhere, including inside its functions), minus the ones it binds itself."""
+    import builtins
+
+    from .blender_kernel import transform_source
+
+    hit = _USED_CACHE.get(code)
+    if hit is not None:
+        return hit
+    try:
+        tree = ast.parse(transform_source(code))
+    except SyntaxError:
+        return set()
+    used = set()
+    _free_names(tree, frozenset(), used)
+    out = used - assigned_names(code) - set(dir(builtins))
+    if len(_USED_CACHE) > 2000:
+        _USED_CACHE.clear()
+    _USED_CACHE[code] = out
+    return out
+
+
+def _targets(node):
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _local_names(body):
+    """Names a function body binds (its locals), not descending into nested scopes."""
+    out = set()
+    stack = list(body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(n.name)
+            continue
+        if isinstance(n, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            continue
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            out.add(n.id)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            out.update((a.asname or a.name.split(".")[0]) for a in n.names)
+        elif isinstance(n, ast.Global):
+            out.difference_update(n.names)
+        stack.extend(ast.iter_child_nodes(n))
+    return out
+
+
+def _free_names(node, bound, used):
+    """Collect names read while not bound by an enclosing function, lambda or comprehension."""
+    if isinstance(node, ast.Name):
+        if isinstance(node.ctx, ast.Load) and node.id not in bound:
+            used.add(node.id)
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        inner = bound | {t for g in node.generators for t in _targets(g.target)}
+        for i, g in enumerate(node.generators):
+            _free_names(g.iter, bound if i == 0 else inner, used)
+            for cond in g.ifs:
+                _free_names(cond, inner, used)
+        for part in ("elt", "key", "value"):
+            if getattr(node, part, None) is not None:
+                _free_names(getattr(node, part), inner, used)
+        return
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        args = node.args
+        params = {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
+        params |= {a.arg for a in (args.vararg, args.kwarg) if a is not None}
+        for d in args.defaults + [d for d in args.kw_defaults if d is not None]:
+            _free_names(d, bound, used)
+        if isinstance(node, ast.Lambda):
+            _free_names(node.body, bound | params, used)
+            return
+        for d in node.decorator_list:
+            _free_names(d, bound, used)
+        inner = bound | params | _local_names(node.body)
+        for stmt in node.body:
+            _free_names(stmt, inner, used)
+        return
+    for child in ast.iter_child_nodes(node):
+        _free_names(child, bound, used)
+
+
+def namespace_sources(tree, node, cells):
+    """Cells on the same kernel that define names this cell reads without a link.
+
+    For a name defined by several cells, the nearest one before this cell in reading order wins, else the first
+    one after it (a cell placed lower on the canvas can still be the one that defines a variable)."""
+    k = node.resolved_kernel()
+    same = [c for c in cells if c is not node and c.resolved_kernel() == k]
+    if not same:
+        return []
+    order = reading_order(tree, same + [node])
+    pos = order.index(node)
+    linked = {name for name, _ in cell_inputs(node)}
+    out = []
+    for name in sorted(used_names(node.code) - linked):
+        defs = [c for c in order if c is not node and name in assigned_names(c.code)]
+        if not defs:
+            continue
+        before = [c for c in defs if order.index(c) < pos]
+        src = before[-1] if before else defs[0]
+        if src not in out:
+            out.append(src)
+    return out
+
+
 def plan(tree, uids, include_upstream=True):
-    """Topological order of cells to run: requested cells plus stale upstream cells."""
+    """Order of cells to run: requested cells plus stale upstream cells.
+
+    Upstream means linked inputs, and also cells on the same kernel that define a name the cell reads (the shared
+    namespace of a notebook). Linked cycles are an error; a cycle through namespace edges just drops that edge."""
     order = []
     visiting = set()
     done = set()
+    cells = [n for n in tree.nodes if n.bl_idname == "PNCellNode" and n.cell_type == "CODE"]
+    requested = set(uids)
 
-    def visit(node, requested):
+    def wanted(src):
+        return src.uid in requested or (include_upstream and src.is_stale(session_of(tree, src.resolved_kernel())))
+
+    def visit(node):
         uid = node.uid
         if uid in done:
             return
-        if uid in visiting:
-            raise KernelFailed(f"dependency cycle through '{node.name}'")
         visiting.add(uid)
-        if include_upstream:
-            for _, src in cell_inputs(node):
-                if src.bl_idname == "PNCellNode" and src.cell_type == "CODE":
-                    if src.is_stale(session_of(tree, src.resolved_kernel())) or src.uid in uids:
-                        visit(src, False)
+        for _, src in cell_inputs(node):
+            if src.bl_idname == "PNCellNode" and src.cell_type == "CODE" and wanted(src):
+                if src.uid in visiting:
+                    raise KernelFailed(f"dependency cycle through '{node.name}'")
+                visit(src)
+        for src in namespace_sources(tree, node, cells):
+            if src.uid not in visiting and wanted(src):
+                visit(src)
         visiting.discard(uid)
         done.add(uid)
         order.append(uid)
 
-    nodes = {n.uid: n for n in tree.nodes if n.bl_idname == "PNCellNode"}
+    nodes = {n.uid: n for n in cells}
     for uid in uids:
         n = nodes.get(uid)
-        if n is not None and n.cell_type == "CODE":
-            visit(n, True)
+        if n is not None:
+            visit(n)
     return order
 
 
@@ -385,6 +508,17 @@ class Job:
         node = find_cell(find_tree(self.tree_name), uid)
         if node:
             node.state = "ERROR"
+
+
+def job_progress(tree):
+    """(cells finished, cells in total) over this canvas's queued jobs, or None when nothing runs."""
+    jobs = [j for j in JOBS if j.tree_name == tree.name and not j.finished]
+    if not jobs:
+        return None
+    states = {n.uid: n.state for n in tree.nodes if n.bl_idname == "PNCellNode"}
+    total = sum(len(j.uids) for j in jobs)
+    left = sum(1 for j in jobs for u in j.uids if states.get(u) in ("QUEUED", "RUNNING"))
+    return min(total - left, total - 1), total
 
 
 def run_cells(tree, uids, include_upstream=True):
@@ -478,7 +612,7 @@ def _try_submit(job):
         RUNTIMES.pop((tree.name, rt.name), None)
         _finish_job(job)
         return
-    if rt.state == "starting" or rt.busy() or rt.boot_pending:
+    if rt.state == "starting" or rt.busy() or rt.boot_pending or rt.chdir_pending:
         return
     token = uuid.uuid4().hex
     TOKENS[token] = (job, req)
@@ -581,7 +715,18 @@ def pump():
                 traceback.print_exc()
             changed = True
             break  # one blocking execution per tick keeps the UI responsive
-    # 3. jobs
+    # 3. kernels that follow the .blend to its folder after the first save (before any job is submitted)
+    for rt in list(RUNTIMES.values()):
+        if rt.chdir_pending and rt.state == "idle" and not rt.busy() and not rt.boot_pending:
+            path, rt.chdir_pending = rt.chdir_pending, ""
+            rt.cwd, rt.cwd_default = path, False
+            if rt.kind == "BLENDER":
+                rt.impl.cwd = path
+            elif rt.language == "python" and rt.kind != "SSH":
+                token = uuid.uuid4().hex
+                TOKENS[token] = (_BootJob(), Exec(rt.name, f"__import__('os').chdir({path!r})", silent=True))
+                rt.submit(token, TOKENS[token][1])
+    # 4. jobs
     for job in list(JOBS):
         if job.finished:
             continue
@@ -591,7 +736,7 @@ def pump():
         if job.pending is not None:
             _try_submit(job)
             changed = True
-    # 4. kernels that finished booting
+    # 5. kernels that finished booting
     for rt in list(RUNTIMES.values()):
         if rt.boot_pending and rt.state == "idle" and not rt.busy():
             rt.boot_pending = False
@@ -668,6 +813,21 @@ def tag_all():
 
 # ---------------------------------------------------------------------------- status text
 
+def nodes_code_hash(text):
+    from ..canvas.nodes import code_hash
+    return code_hash(text)
+
+
+def follow_saved_file():
+    """After the first save, kernels that started in the fallback folder move to the .blend's folder."""
+    if not bpy.data.filepath:
+        return
+    d = os.path.dirname(bpy.data.filepath)
+    for rt in RUNTIMES.values():
+        if rt.cwd_default and rt.state not in ("dead",):
+            rt.chdir_pending = d
+
+
 def cell_status_text(node):
     if node.cell_type == "MARKDOWN":
         return "markdown"
@@ -682,7 +842,11 @@ def cell_status_text(node):
     if node.execution_count:
         stale = node.run_hash and node.is_stale(session_of(node.id_data, k))
         if stale:
-            return f"[{node.execution_count}]  edited, not run"
+            if node.run_hash == "renamed":
+                return f"[{node.execution_count}]  output renamed, not run"
+            if node.run_hash != nodes_code_hash(node.code):
+                return f"[{node.execution_count}]  edited, not run"
+            return f"[{node.execution_count}]  from an earlier kernel session"
         el = f"{node.elapsed:.2f}s" if node.elapsed < 10 else f"{node.elapsed:.0f}s"
         return f"[{node.execution_count}]  {el}"
     return "not run"

@@ -134,7 +134,9 @@ def output_height(node, r, width):
 
 
 def image_display_size(img, scale, width):
-    iw, ih = img.size[:] if img else (0, 0)
+    from ..render import exr
+
+    iw, ih = exr.image_size(img)
     if iw <= 0 or ih <= 0:
         return width, LINE
     w = min(width, iw * (scale or 1.0))
@@ -171,7 +173,9 @@ def image_content_height(node):
     if img is None:
         return 0.0
     w = content_width(node)
-    iw, ih = img.size[:]
+    from ..render import exr
+
+    iw, ih = exr.image_size(img)
     if iw <= 0 or ih <= 0:
         return w * 0.75
     return w * ih / iw

@@ -28,6 +28,13 @@ def _on_save_pre(*_):
 
 
 @persistent
+def _on_save_post(*_):
+    from .kernels import runtime
+
+    runtime.follow_saved_file()
+
+
+@persistent
 def _on_load_post(*_):
     for tree in bpy.data.node_groups:
         if tree.bl_idname == nodes.TREE_ID:
@@ -55,6 +62,7 @@ def register():
     bpy.app.handlers.load_pre.append(_on_load_pre)
     bpy.app.handlers.load_post.append(_on_load_post)
     bpy.app.handlers.save_pre.append(_on_save_pre)
+    bpy.app.handlers.save_post.append(_on_save_post)
     _prewarm()
 
 
@@ -71,7 +79,7 @@ def unregister():
     if bpy.app.timers.is_registered(runtime.pump):
         bpy.app.timers.unregister(runtime.pump)
     for h, f in ((bpy.app.handlers.load_pre, _on_load_pre), (bpy.app.handlers.load_post, _on_load_post),
-                 (bpy.app.handlers.save_pre, _on_save_pre)):
+                 (bpy.app.handlers.save_pre, _on_save_pre), (bpy.app.handlers.save_post, _on_save_post)):
         if f in h:
             h.remove(f)
     ui.unregister()

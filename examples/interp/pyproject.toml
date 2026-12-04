@@ -1,0 +1,20 @@
+# Kernel environment for examples/llm_weights.blend (the "interp" kernel).
+#   uv sync --project examples/interp   (creates examples/interp/.venv/, about 1 GB with torch)
+# GPT-2 small (about 500 MB) downloads into the Hugging Face cache on first run.
+
+[project]
+name = "pynodes-example-interp"
+version = "1.0.0"
+requires-python = ">=3.11"
+dependencies = [
+    "ipykernel",
+    "torch",
+    "transformers",
+    "numpy",
+    "pandas",
+    "matplotlib",
+    "scikit-learn",
+]
+
+[tool.uv]
+package = false

@@ -22,7 +22,12 @@ def draw_header(self, context):
 
     tree = sp.edit_tree
     row = layout.row(align=True)
-    row.operator("pynodes.run_all", text="Run All", icon="PLAY")
+    progress = runtime.job_progress(tree)
+    if progress:
+        done, total = progress
+        row.operator("pynodes.run_all", text=f"Running {done + 1}/{total}", icon="SORTTIME")
+    else:
+        row.operator("pynodes.run_all", text="Run All", icon="PLAY")
     row.operator("pynodes.interrupt", text="", icon="PAUSE")
     row.operator("pynodes.restart_kernel", text="", icon="FILE_REFRESH")
     row = layout.row(align=True)
@@ -133,7 +138,10 @@ class PN_PT_cell(bpy.types.Panel):
         lay = self.layout
         lay.prop(n, "cell_type", expand=True)
         if n.cell_type == "CODE":
-            lay.prop(n, "kernel", icon="NODE_COMPOSITING")
+            row = lay.row()
+            row.label(text="Kernel")
+            row.context_pointer_set("pn_cell", n)
+            row.menu("PN_MT_cell_kernel", text=n.resolved_kernel(), icon="NODE_COMPOSITING")
             lay.prop(n, "out_name")
             col = lay.column(align=True)
             col.label(text="Inputs (variable names)")

@@ -24,7 +24,7 @@ BG_CODE_EDIT = (0.125, 0.137, 0.165, 1.0)
 BG_NOTE = (0.135, 0.130, 0.118, 1.0)
 BG_OUT = (0.098, 0.102, 0.114, 1.0)
 BG_ERR = (0.20, 0.09, 0.10, 1.0)
-BG_STDERR = (0.16, 0.11, 0.09, 1.0)
+BG_STDERR = (0.13, 0.125, 0.10, 1.0)  # warnings and progress bars: muted, distinct from error red
 EDIT_BORDER = (0.33, 0.55, 0.95, 1.0)
 SEL_COLOR = (0.24, 0.32, 0.48, 1.0)
 CARET = (0.53, 0.75, 1.0, 1.0)
@@ -274,7 +274,10 @@ def header_style(node):
         return _mix(c, 0.30), kname, c
     if node.bl_idname == "PNImageNode":
         img = node.image
-        return _mix(c, 0.26), (f"{img.size[0]}x{img.size[1]}" if img else "image"), c
+        from ..render import exr
+
+        w, h = exr.image_size(img)
+        return _mix(c, 0.26), (f"{w}x{h}" if img else "image"), c
     if node.bl_idname == "PNVideoNode":
         return _mix(c, 0.26), "video", c
     return _mix(c, 0.2), "", c
@@ -525,6 +528,18 @@ def _draw_markdown(lay, tx, ty, k, xf, right=None):
             rects.add(tx, y - ln.height * k, tx + 4000 * k, y, (0.15, 0.16, 0.19, 1.0))
         elif ln.block_bg == "quote":
             rects.add(tx, y - ln.height * k, tx + 3 * k, y, (0.35, 0.40, 0.48, 1.0))
+        # spans too small for text at this zoom: draw them as bars, so a zoomed-out note still shows its shape
+        for sp in ln.spans:
+            if sp.size * k >= MIN_TEXT_PX or not sp.text.strip():
+                continue
+            x0 = tx + sp.x * k
+            x1 = x0 + fonts.measure(sp.text, sp.size, sp.mono) * k
+            if right is not None:
+                x1 = min(x1, right)
+            mid = y - ln.height * k / 2
+            hh = max(0.5, sp.size * k * 0.28)
+            c = sp.color
+            rects.add(x0, mid - hh, max(x0 + 0.5, x1), mid + hh, (c[0], c[1], c[2], 0.45))
     rects.draw()
     for ln in lay.lines:
         y = ty - ln.y * k
@@ -687,8 +702,11 @@ def _text_lines(text, cpl, limit, kind):
 
 
 def _draw_image(img, ib, clip):
+    from ..render import exr
+
     try:
-        tex = gpu.texture.from_image(img)
+        tex = exr.texture(img) if img.type == "MULTILAYER" else None
+        tex = tex or gpu.texture.from_image(img)
     except Exception:
         return
     linear = not img.is_float or True

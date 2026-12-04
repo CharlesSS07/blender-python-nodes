@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Use Blender through its UI from the shell: launch it, look at it, click and type.
+
+  tools/ui launch [file.blend]        start Blender (own profile, extension from this repo, .venv as python)
+  tools/ui shot [path]                screenshot the window; prints the PNG path. Coordinates below are its pixels
+  tools/ui zoom X Y W H [path]        full-resolution crop of a region of the last screenshot (read small text)
+  tools/ui move X Y
+  tools/ui click X Y [right|middle] [double] [shift|ctrl|alt|cmd ...]
+  tools/ui drag X1 Y1 X2 Y2 [right|middle] [shift|ctrl|alt|cmd ...]   (middle-drag pans the canvas)
+  tools/ui scroll X Y N               wheel N notches (positive = up = zoom in on the canvas)
+  tools/ui key COMBO [COMBO ...]      e.g. enter, esc, shift+enter, mod+s (cmd on macOS), ctrl+z, n, shift+a
+  tools/ui type TEXT                  type characters one by one (newlines press Enter)
+  tools/ui paste TEXT                 put TEXT on the clipboard and press mod+v, like pasting from an editor
+  tools/ui drop X Y FILE [FILE ...]   drop files from Finder onto the window at X Y
+  tools/ui info                       window size and areas
+  tools/ui quit
+
+While it runs, Blender ignores the real mouse and keyboard (--enable-event-simulate).
+Log: $PN_UI_LOG (default /tmp/pn-ui-blender.log).
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = int(os.environ.get("PN_UI_PORT", "8765"))
+BLENDER = os.environ.get("BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
+PROFILE = os.environ.get("PN_UI_PROFILE", os.path.expanduser("~/.cache/pynodes-ui-profile"))
+LOG = os.environ.get("PN_UI_LOG", "/tmp/pn-ui-blender.log")
+MODS = {"shift", "ctrl", "alt", "cmd"}
+
+
+def send(req, timeout=120):
+    s = socket.create_connection(("127.0.0.1", PORT), timeout=5)
+    s.settimeout(timeout)
+    s.sendall((json.dumps(req) + "\n").encode())
+    buf = b""
+    while not buf.endswith(b"\n"):
+        part = s.recv(65536)
+        if not part:
+            break
+        buf += part
+    s.close()
+    out = json.loads(buf)
+    if "error" in out:
+        sys.exit("error: " + out["error"] + ("\n" + out["trace"] if "trace" in out else ""))
+    return out
+
+
+def launch(args):
+    try:
+        send({"cmd": "info"})
+        sys.exit(f"Blender is already running on port {PORT} (tools/ui quit first)")
+    except (ConnectionRefusedError, OSError):
+        pass
+    except ValueError:
+        sys.exit(f"port {PORT} is used by another program: set PN_UI_PORT to a free port")
+    ext = os.path.join(PROFILE, "extensions", "user_default")
+    os.makedirs(ext, exist_ok=True)
+    link = os.path.join(ext, "pynodes")
+    if not os.path.islink(link):
+        os.symlink(os.path.join(REPO, "pynodes"), link)
+    venv = os.path.join(REPO, ".venv")
+    env = dict(os.environ, BLENDER_USER_RESOURCES=PROFILE, VIRTUAL_ENV=venv,
+               PATH=os.path.join(venv, "bin") + ":" + os.environ.get("PATH", ""), PN_UI_PORT=str(PORT))
+    cmd = [BLENDER, "--enable-event-simulate", "--addons", "bl_ext.user_default.pynodes",
+           "--window-geometry", "0", "0", os.environ.get("PN_UI_W", "1800"), os.environ.get("PN_UI_H", "1120"),
+           "--python", os.path.join(REPO, "tools", "ui_server.py")]
+    if args:
+        cmd.insert(1, os.path.abspath(args[0]))
+    log = open(LOG, "w")
+    subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    for _ in range(120):
+        time.sleep(0.5)
+        try:
+            info = send({"cmd": "info"})
+            time.sleep(1.5)
+            # The first right-click after startup is swallowed (Blender has no press time yet); spend it on the status bar
+            shot = send({"cmd": "shot", "path": "/tmp/pn-ui-warmup.png"})
+            w, h = shot["size"]
+            send({"cmd": "click", "x": w // 2, "y": h - 4, "button": "right"})
+            send({"cmd": "key", "keys": ["esc"]})
+            print(f"Blender is up (window {info['window'][0]}x{info['window'][1]}). Next: tools/ui shot")
+            return
+        except (ConnectionRefusedError, OSError):
+            pass
+    sys.exit(f"Blender did not start; see {LOG}")
+
+
+def split_flags(rest):
+    mods = [a for a in rest if a in MODS]
+    button = next((a for a in rest if a in ("left", "right", "middle")), "left")
+    return mods, button, "double" in rest
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        print(__doc__)
+        return
+    c, a = sys.argv[1], sys.argv[2:]
+    if c == "launch":
+        return launch(a)
+    if c == "shot":
+        out = send({"cmd": "shot", "path": os.path.abspath(a[0]) if a else "/tmp/pn-ui-shot.png"})
+        print(out["path"], f"{out['size'][0]}x{out['size'][1]}")
+    elif c == "zoom":
+        x, y, w, h = map(float, a[:4])
+        out = send({"cmd": "shot", "crop": [x, y, w, h], "path": os.path.abspath(a[4]) if len(a) > 4 else "/tmp/pn-ui-zoom.png"})
+        print(out["path"], f"{out['size'][0]}x{out['size'][1]}")
+    elif c == "move":
+        send({"cmd": "move", "x": float(a[0]), "y": float(a[1])})
+    elif c == "click":
+        mods, button, double = split_flags(a[2:])
+        send({"cmd": "click", "x": float(a[0]), "y": float(a[1]), "button": button, "double": double, "mods": mods})
+    elif c == "drag":
+        mods, button, _ = split_flags(a[4:])
+        send({"cmd": "drag", "x": float(a[0]), "y": float(a[1]), "x2": float(a[2]), "y2": float(a[3]),
+              "button": button, "mods": mods})
+    elif c == "scroll":
+        mods, _, _ = split_flags(a[3:])
+        send({"cmd": "scroll", "x": float(a[0]), "y": float(a[1]), "amount": int(a[2]), "mods": mods})
+    elif c == "key":
+        send({"cmd": "key", "keys": a})
+    elif c in ("type", "paste"):
+        text = " ".join(a) if a else sys.stdin.read()
+        send({"cmd": c, "text": text})
+    elif c == "drop":
+        send({"cmd": "drop", "x": float(a[0]), "y": float(a[1]), "paths": a[2:]})
+    elif c == "info":
+        print(json.dumps(send({"cmd": "info"}), indent=1))
+    elif c == "quit":
+        send({"cmd": "quit"})
+    else:
+        sys.exit(f"unknown command {c}; see tools/ui help")
+
+
+if __name__ == "__main__":
+    main()

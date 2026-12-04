@@ -9,6 +9,7 @@ Blender extension (Blender 5.0+, developed on 5.3, Python 3.13) that draws Jupyt
 - GPU drawing only works with a window: `tests/gui_harness.py --scene tests/scenes/X.py` opens Blender, runs cells, screenshots, quits. Look at the PNGs.
 - Never use `--enable-event-simulate` for GUI runs: it blocks all real mouse/keyboard input and the window looks frozen to the user.
 - Screenshots: never call `wm.redraw_timer` before `screen.screenshot_area` (it made every capture 1x1). An idle window may skip a single redraw: the harness tags redraws for 2 s before each shot and sets smooth_view = 0. It prints SHOT-EMPTY when a capture is blank.
+- Using it like a person: `tools/ui` (launch, shot, zoom, click, drag, type, paste, key, drop) drives a Blender started with `--enable-event-simulate` through `tools/ui_server.py`. Real input is ignored by that Blender. Simulated events never set Blender's last-press time, so a real DOUBLE_CLICK never happens: the server dispatches the area's DOUBLE_CLICK keymap items itself, and launch spends the first (swallowed) right-click on the status bar. It targets the newest window, so dialogs work. Set PN_UI_PORT/PN_UI_PROFILE to run a second instance (8766 is taken on this machine). `examples/BRIEF.md` is the brief given to a second Claude that built `examples/*.blend` this way; its findings are in `examples/NOTES.md`.
 - In shell one-liners, `pkill -f <pattern>` / `pgrep -f` match the shell running them. Use `[p]attern`.
 
 ## Hard-won facts

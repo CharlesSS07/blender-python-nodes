@@ -249,7 +249,10 @@ def _out_name_update(self, context):
         if self.out_name != name:
             self.out_name = name
             return
-        self.outputs[0].name = name
+        if self.outputs[0].name != name:
+            self.outputs[0].name = name
+            if self.run_hash:
+                self.run_hash = "renamed"  # the socket now names a different value: run the cell again before use
 
 
 def _cell_type_update(self, context):
@@ -344,14 +347,16 @@ class PNCellNode(PNCanvasNode, bpy.types.Node):
         row.separator()
         k = row.row(align=True)
         k.scale_x = 0.9
-        k.prop(self, "kernel", text="", icon="NODE_COMPOSITING", placeholder=self.resolved_kernel())
+        k.context_pointer_set("pn_cell", self)
+        k.menu("PN_MT_cell_kernel", text=self.resolved_kernel(), icon="NODE_COMPOSITING")
         row.prop(self, "show_code", text="", icon="HIDE_OFF" if self.show_code else "HIDE_ON", emboss=False)
         row.operator("pynodes.clear_outputs", text="", icon="X", emboss=False).uid = self.uid
         layout.reserve(lay, layout.cell_content_height(self))
 
     def draw_buttons_ext(self, context, lay):
         lay.prop(self, "cell_type")
-        lay.prop(self, "kernel")
+        lay.context_pointer_set("pn_cell", self)
+        lay.menu("PN_MT_cell_kernel", text=self.resolved_kernel(), icon="NODE_COMPOSITING")
         lay.prop(self, "out_name")
         lay.prop(self, "max_lines")
         lay.prop(self, "show_code")
@@ -385,7 +390,9 @@ class PNImageNode(PNCanvasNode, bpy.types.Node):
     def draw_buttons_ext(self, context, lay):
         lay.template_ID(self, "image", open="image.open")
         if self.image:
-            lay.label(text=f"{self.image.size[0]} x {self.image.size[1]}")
+            from ..render import exr
+
+            lay.label(text="{} x {}".format(*exr.image_size(self.image)))
             lay.prop(self.image, "filepath", text="")
 
     def draw_label(self):

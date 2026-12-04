@@ -38,7 +38,9 @@ class Layout:
         self.height = 0.0
 
 
-_INLINE = re.compile(r"(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*]+\*|_[^_\s][^_]*_|\[[^\]]+\]\([^)]+\))")
+# underscore emphasis only at word boundaries (CommonMark): snake_case_names stay as they are
+_INLINE = re.compile(r"(\*\*[^*]+\*\*|(?<![0-9A-Za-z])__[^_]+__(?![0-9A-Za-z])|`[^`]+`|\*[^*]+\*|"
+                     r"(?<![0-9A-Za-z])_[^_\s][^_]*_(?![0-9A-Za-z])|\[[^\]]+\]\([^)]+\))")
 
 
 def _inline_tokens(text):

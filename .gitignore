@@ -138,3 +138,6 @@ ENV/
 *.zip
 /scratch/
 pynodes/wheels/
+
+# example data, downloaded by the example canvases
+examples/eq_data/
