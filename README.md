@@ -40,9 +40,6 @@ The canvas is the main idea. Links between cells are optional: use them when one
 <td><a href="docs/images/shell.jpg"><img src="docs/images/shell.jpg" alt="ffmpeg called from a cell, the video plays inline"></a><br><sub>ffmpeg called from a cell; the video plays inline.</sub></td>
 <td><a href="docs/images/remote.jpg"><img src="docs/images/remote.jpg" alt="a cell running on a GPU machine, plotted locally"></a><br><sub>A cell on a GPU machine over ssh, plotted by a local cell.</sub></td>
 </tr>
-<tr>
-<td colspan="2"><a href="docs/images/board.jpg"><img src="docs/images/board.jpg" alt="every HDRI that ships with Blender on a board, one read by the Blender kernel and analyzed in python"></a><br><sub>The HDRIs that ship with Blender on a reference board; one is read by the <code>blender</code> kernel and analyzed in python.</sub></td>
-</tr>
 </table>
 
 ## Example projects
